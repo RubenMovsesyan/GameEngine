@@ -309,7 +309,7 @@ void DeferredRenderer::submit(
     DrawItem item;
     item.vertex = mesh.vertexBuffer();
     item.index = mesh.indexBuffer();
-    if constexpr (std::same_as<T, primitives::scene::InstancedMesh>) {
+    if constexpr (std::same_as<T, primitives::scene::InstanceBatch>) {
         item.instance = mesh.instanceBuffer();
     }
     item.index_count = mesh.indexCount();
@@ -324,7 +324,7 @@ void DeferredRenderer::submit(
 }
 
 template void DeferredRenderer::submit<primitives::scene::StandardMesh>(primitives::scene::StandardMesh&, const primitives::scene::Material&, const Eigen::Matrix4f&, const Eigen::AlignedBox3f&, bool);
-template void DeferredRenderer::submit<primitives::scene::InstancedMesh>(primitives::scene::InstancedMesh&, const primitives::scene::Material&, const Eigen::Matrix4f&, const Eigen::AlignedBox3f&, bool);
+template void DeferredRenderer::submit<primitives::scene::InstanceBatch>(primitives::scene::InstanceBatch&, const primitives::scene::Material&, const Eigen::Matrix4f&, const Eigen::AlignedBox3f&, bool);
 
 void DeferredRenderer::recordShadowPass() {
     for (u32 cascade = 0; cascade < kCascadeCount; cascade++) {

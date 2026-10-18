@@ -26,7 +26,7 @@ inline Eigen::Matrix4f normalMatrix(const Eigen::Matrix4f& model) {
 // Per-instance vertex data: world transform + its precomputed normal matrix.
 struct InstanceData {
     Eigen::Matrix4f transform;
-    Eigen::Matrix4f normal_matrix; // derived from transform in InstancedMesh::uploadIfDirty
+    Eigen::Matrix4f normal_matrix; // normalMatrix(transform)
 };
 
 // Anything drawable: a vertex buffer, an index buffer, and how many instances to draw.
@@ -38,14 +38,12 @@ concept Mesh = requires(const T& value) {
     { value.instanceCount() } -> std::same_as<u32>;
 };
 
-class InstancedMesh;
+class InstanceBatch;
 
 // A single non-instanced mesh: a vertex buffer and an index buffer, both GPU-resident.
 class StandardMesh {
     public:
         static StandardMesh create(std::span<const Vertex> vertices, std::span<const u32> indices);
-        // Shares the source's vertex/index buffers -- lossy, drops its per-instance transforms.
-        static StandardMesh fromInstanced(const InstancedMesh&);
 
         sg_buffer vertexBuffer() const { return m_vertices ? *m_vertices : sg_buffer{}; }
         sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }
@@ -53,7 +51,7 @@ class StandardMesh {
         u32 instanceCount() const { return 1; }
 
     private:
-        friend class InstancedMesh;
+        friend class InstanceBatch;
 
         StandardMesh() = default;
 
@@ -64,40 +62,37 @@ class StandardMesh {
 
 static_assert(Mesh<StandardMesh>);
 
-// A mesh drawn many times with per-instance transforms, uploaded to instanceBuffer().
-class InstancedMesh {
+// A StandardMesh's geometry drawn N times, with per-instance data streamed in each frame.
+// Holds no transforms of its own: the caller (e.g. world::RenderSystem) rebuilds the
+// instance list from wherever the transforms live and hands it to update().
+class InstanceBatch {
     public:
-        static InstancedMesh create(std::span<const Vertex> vertices, std::span<const u32> indices);
-        // Shares the source's vertex/index buffers, starts with zero instances.
-        static InstancedMesh fromStandard(const StandardMesh&);
+        // Shares the source's vertex/index buffers -- no re-upload. Starts with zero instances.
+        static InstanceBatch fromStandard(const StandardMesh&);
 
         sg_buffer vertexBuffer() const { return m_vertices ? *m_vertices : sg_buffer{}; }
         sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }
         u32 indexCount() const { return m_index_count; }
-        u32 instanceCount() const { return static_cast<u32>(m_instances.size()); }
-
-        u32 addInstance(const Eigen::Matrix4f& transform);
-        void removeInstance(u32 index);
-        // Marks dirty unconditionally -- can't know if the caller actually wrote through the pointer.
-        Eigen::Matrix4f* mutableInstance(u32 index);
-
+        u32 instanceCount() const { return m_count; }
         sg_buffer instanceBuffer() const { return m_instance_buffer ? *m_instance_buffer : sg_buffer{}; }
-        void uploadIfDirty();
+
+        // Writes `instances` into the instance buffer (sokol write-transient: the data lives
+        // for this frame only), growing it (x2) when too small. Call every frame the batch is
+        // drawn, before it is bound -- binding an unwritten transient buffer is a sokol error.
+        void update(std::span<const InstanceData> instances);
 
     private:
-        friend class StandardMesh;
-
-        InstancedMesh() = default;
+        InstanceBatch() = default;
 
         gpu::BufferHandle m_vertices;
         gpu::BufferHandle m_indices;
         u32 m_index_count = 0;
 
-        std::vector<InstanceData> m_instances;
         gpu::BufferHandle m_instance_buffer;
-        bool m_dirty = true;
+        u32 m_capacity = 0;
+        u32 m_count = 0;
 };
 
-static_assert(Mesh<InstancedMesh>);
+static_assert(Mesh<InstanceBatch>);
 
 } // namespace graphics::primitives::scene

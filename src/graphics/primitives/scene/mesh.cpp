@@ -1,5 +1,7 @@
 #include <graphics/primitives/scene/mesh.hpp>
 
+#include <algorithm>
+
 namespace graphics::primitives::scene {
 
 namespace {
@@ -32,74 +34,33 @@ StandardMesh StandardMesh::create(std::span<const Vertex> vertices, std::span<co
     return mesh;
 }
 
-StandardMesh StandardMesh::fromInstanced(const InstancedMesh& other) {
-    StandardMesh mesh;
-    mesh.m_vertices = other.m_vertices;
-    mesh.m_indices = other.m_indices;
-    mesh.m_index_count = other.indexCount();
-    return mesh;
+InstanceBatch InstanceBatch::fromStandard(const StandardMesh& other) {
+    InstanceBatch batch;
+    batch.m_vertices = other.m_vertices;
+    batch.m_indices = other.m_indices;
+    batch.m_index_count = other.indexCount();
+    return batch;
 }
 
-InstancedMesh InstancedMesh::create(std::span<const Vertex> vertices, std::span<const u32> indices) {
-    InstancedMesh mesh;
-    mesh.m_vertices = makeVertexBuffer(vertices, "instanced mesh vertex buffer");
-    mesh.m_indices = makeIndexBuffer(indices, "instanced mesh index buffer");
-    mesh.m_index_count = static_cast<u32>(indices.size());
-    return mesh;
-}
-
-InstancedMesh InstancedMesh::fromStandard(const StandardMesh& other) {
-    InstancedMesh mesh;
-    mesh.m_vertices = other.m_vertices;
-    mesh.m_indices = other.m_indices;
-    mesh.m_index_count = other.indexCount();
-    return mesh;
-}
-
-u32 InstancedMesh::addInstance(const Eigen::Matrix4f& transform) {
-    // normal_matrix is (re)derived in uploadIfDirty -- leave it identity for now.
-    m_instances.push_back({transform, Eigen::Matrix4f::Identity()});
-    m_dirty = true;
-    return static_cast<u32>(m_instances.size() - 1);
-}
-
-void InstancedMesh::removeInstance(u32 index) {
-    m_instances.erase(m_instances.begin() + index);
-    m_dirty = true;
-}
-
-Eigen::Matrix4f* InstancedMesh::mutableInstance(u32 index) {
-    m_dirty = true;
-    return &m_instances[index].transform;
-}
-
-void InstancedMesh::uploadIfDirty() {
-    if (!m_dirty) {
+void InstanceBatch::update(std::span<const InstanceData> instances) {
+    m_count = static_cast<u32>(instances.size());
+    if (m_count == 0) {
         return;
     }
-
-    if (m_instances.empty()) {
-        m_instance_buffer = nullptr;
-        m_dirty = false;
-        return;
+    if (m_count > m_capacity) {
+        m_capacity = std::max(m_count, m_capacity * 2u);
+        sg_buffer_desc desc = {};
+        desc.size = static_cast<usize>(m_capacity) * sizeof(InstanceData);
+        desc.usage.vertex_buffer = true;
+        desc.usage.immutable = false;
+        desc.usage.write_transient = true; // rebuilt + consumed every frame
+        desc.label = "instance batch buffer";
+        m_instance_buffer = gpu::makeBuffer(desc); // releases the old buffer
     }
-
-    // Refresh every normal matrix -- a mutableInstance() caller may have rewritten any transform.
-    for (InstanceData& instance : m_instances) {
-        instance.normal_matrix = normalMatrix(instance.transform);
-    }
-
-    const usize byte_size = m_instances.size() * sizeof(InstanceData);
-
-    sg_buffer_desc desc = {};
-    desc.size = byte_size;
-    desc.usage.vertex_buffer = true;
-    desc.data = sg_range{m_instances.data(), byte_size};
-    desc.label = "instanced mesh instance buffer";
-
-    // Assigning through the handle destroys the previous buffer, if any.
-    m_instance_buffer = gpu::makeBuffer(desc);
-    m_dirty = false;
+    sg_write_buffer_desc write = {};
+    write.src.data = sg_range{instances.data(), instances.size_bytes()};
+    write.dst.buffer = *m_instance_buffer;
+    sg_write_buffer_transient(&write);
 }
 
 } // namespace graphics::primitives::scene

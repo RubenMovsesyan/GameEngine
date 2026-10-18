@@ -10,6 +10,9 @@
 #include <graphics/primitives/pass/light_manager.hpp>
 #include <graphics/presenter.hpp>
 #include <scene/gltf_loader.hpp>
+#include <world/assets.hpp>
+#include <world/render_system.hpp>
+#include <world/world.hpp>
 
 #include <imgui.h>
 
@@ -19,8 +22,9 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <string>
 #include <optional>
-#include <variant>
+#include <vector>
 
 namespace {
 
@@ -44,9 +48,20 @@ struct Sandbox {
         std::optional<graphics::primitives::pass::LightManager> lights;
         std::optional<graphics::primitives::scene::Camera> camera;
 
-        std::vector<scene::Model> models;             // instanced grid group
-        std::vector<scene::Model> standalone_models;   // culling-test group, +10 Y
-        std::vector<graphics::primitives::scene::Light> scene_lights;     // owned here for LightManager's pointer lifetime
+        // Placement lives in the world; models are shared assets the entities point at.
+        world::Assets assets;
+        world::World world;
+        std::optional<world::RenderSystem> render_system;
+        std::vector<graphics::primitives::scene::Light> scene_lights; // owned here for LightManager's pointer lifetime
+
+        std::optional<world::Entity> standalone; // culling-test copy, +10 Y; slowly rotates
+        std::optional<world::Entity> moon;       // child of `standalone`: orbits with it, spins on its own
+
+        // Entity panel: selected entity + the Euler angles (degrees) shown for it.
+        std::optional<world::Entity> selected;
+        Eigen::Vector3f selected_euler_deg = Eigen::Vector3f::Zero();
+
+        f32 time = 0.0f;
 
         // F5 snapshots the camera's frustum corners here for debug-draw. Drawing the LIVE
         // camera's own frustum through its own view-projection is degenerate -- it's always
@@ -67,36 +82,53 @@ void init(app::Application& app, Sandbox& sandbox) {
     sandbox.renderer.emplace();
     sandbox.presenter.emplace();
 
-    scene::LoadedGltf loaded = scene::loadGltf(sandbox.model_path);
-    sandbox.models = std::move(loaded.models);
-    sandbox.scene_lights = std::move(loaded.lights);
-    RLOG(LL_DEBUG, "gltf: %zu model(s), %zu light(s)", sandbox.models.size(), sandbox.scene_lights.size());
+    sandbox.render_system.emplace();
 
-    // Convert every part to InstancedMesh and populate a 10x10 grid on the XZ plane.
-    for (scene::Model& model : sandbox.models) {
-        for (scene::ModelPart& part : model.mutableParts()) {
-            part.convertToInstanced();
-            graphics::primitives::scene::InstancedMesh& instanced = std::get<graphics::primitives::scene::InstancedMesh>(part.mesh);
-            for (u32 x = 0; x < kGridSize; x++) {
-                for (u32 z = 0; z < kGridSize; z++) {
-                    Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
-                    transform(0, 3) = (static_cast<f32>(x) - (kGridSize - 1) / 2.0f) * kGridSpacing;
-                    transform(2, 3) = (static_cast<f32>(z) - (kGridSize - 1) / 2.0f) * kGridSpacing;
-                    instanced.addInstance(transform);
-                }
-            }
-            instanced.uploadIfDirty(); // must run before the frame loop -- see Renderer docs
+    scene::LoadedGltf loaded = scene::loadGltf(sandbox.model_path);
+    sandbox.scene_lights = std::move(loaded.lights);
+    RLOG(LL_DEBUG, "gltf: %zu model(s), %zu light(s)", loaded.models.size(), sandbox.scene_lights.size());
+    std::vector<world::ModelId> ids;
+    for (scene::Model& model : loaded.models) {
+        ids.push_back(sandbox.assets.add(std::move(model)));
+    }
+
+    // One entity per (glTF root model, placement). The RenderSystem batches every entity
+    // that shares a model part into one instanced draw.
+    auto spawn = [&](const world::Transform& t) {
+        const world::Entity root = sandbox.world.create(t);
+        if (ids.size() == 1) {
+            sandbox.world.setModel(root, ids[0]);
+            return root;
+        }
+        for (const world::ModelId id : ids) { // multi-root glTF: one child per root model
+            const world::Entity e = sandbox.world.create();
+            sandbox.world.setModel(e, id);
+            sandbox.world.setParent(e, root);
+        }
+        return root;
+    };
+
+    // 10x10 grid on the XZ plane.
+    for (u32 x = 0; x < kGridSize; x++) {
+        for (u32 z = 0; z < kGridSize; z++) {
+            world::Transform t;
+            t.position.x() = (static_cast<f32>(x) - (kGridSize - 1) / 2.0f) * kGridSpacing;
+            t.position.z() = (static_cast<f32>(z) - (kGridSize - 1) / 2.0f) * kGridSpacing;
+            spawn(t);
         }
     }
 
-    // Second copy of the model, left as StandardMesh (not instanced) and lifted +10 on Y, so
-    // flying the camera up/down toggles it in and out of the frustum -- exercises mesh culling.
-    // Its lights are deliberately unused, same as before this file was flattened out of Scene.
-    scene::LoadedGltf standalone_loaded = scene::loadGltf(sandbox.model_path);
-    sandbox.standalone_models = std::move(standalone_loaded.models);
-    for (scene::Model& model : sandbox.standalone_models) {
-        model.world_transform(1, 3) = 10.0f;
-    }
+    // Lifted +10 on Y, so flying the camera up/down toggles it in and out of the frustum --
+    // exercises culling. It slowly rotates; `moon` is parented to it and follows.
+    world::Transform standalone_t;
+    standalone_t.position.y() = 10.0f;
+    sandbox.standalone = spawn(standalone_t);
+
+    world::Transform moon_t;
+    moon_t.position = Eigen::Vector3f{3.0f, 0.0f, 0.0f};
+    moon_t.scale = Eigen::Vector3f::Constant(0.4f);
+    sandbox.moon = spawn(moon_t);
+    sandbox.world.setParent(*sandbox.moon, *sandbox.standalone);
 
     sandbox.lights.emplace();
     for (const graphics::primitives::scene::Light& light : sandbox.scene_lights) {
@@ -151,24 +183,56 @@ void flyCamera(app::Application& app, Sandbox& sandbox, f32 dt) {
     }
 }
 
-// Culls and submits every part of every model against frustum. This loop -- not Camera or
-// Model -- is what ties "a group of models" to "a camera" for one frame; Renderer::submit
-// has no notion of camera, and Model has no notion of Renderer or Camera at all.
-void submitScene(graphics::renderers::DeferredRenderer& renderer, std::vector<scene::Model>& models, const graphics::primitives::scene::Frustum& frustum) {
-    for (scene::Model& model : models) {
-        for (scene::ModelPart& part : model.mutableParts()) {
-            const Eigen::Matrix4f world_matrix = model.world_transform * part.transform;
-            const Eigen::AlignedBox3f world_bounds = scene::worldBounds(world_matrix, part.local_bounds);
+// Entity inspector: pick an entity, edit its local transform directly. Children follow
+// because the world recomputes their matrices from the parent each frame.
+void entityPanel(Sandbox& sandbox) {
+    world::World& w = sandbox.world;
+    if (sandbox.selected && !w.valid(*sandbox.selected)) {
+        sandbox.selected.reset();
+    }
 
-            // Camera-frustum cull only decides G-buffer visibility -- a culled object still casts shadows.
-            // Instanced parts carry per-instance transforms we don't cull yet, so treat them as visible.
-            const bool camera_visible =
-                !std::holds_alternative<graphics::primitives::scene::StandardMesh>(part.mesh) || frustum.intersects(world_bounds);
+    std::vector<world::Entity> entities;
+    w.forEach([&](world::Entity e) { entities.push_back(e); });
 
-            std::visit(
-                [&](auto& mesh) { renderer.submit(mesh, part.material, world_matrix, world_bounds, camera_visible); }, part.mesh
-            );
+    auto label = [&](world::Entity e) {
+        std::string name = "#" + std::to_string(e.index);
+        if (sandbox.standalone && e == *sandbox.standalone) {
+            name += " (standalone)";
+        } else if (sandbox.moon && e == *sandbox.moon) {
+            name += " (moon)";
         }
+        return name;
+    };
+
+    const std::string preview = sandbox.selected ? label(*sandbox.selected) : "none";
+    if (ImGui::BeginCombo("Entity", preview.c_str())) {
+        for (const world::Entity e : entities) {
+            const bool is_selected = sandbox.selected && *sandbox.selected == e;
+            if (ImGui::Selectable(label(e).c_str(), is_selected)) {
+                sandbox.selected = e;
+                // Seed the Euler editor from the current rotation (X, Y, Z order).
+                sandbox.selected_euler_deg = w.transform(e).rotation.toRotationMatrix().eulerAngles(0, 1, 2) * (180.0f / 3.14159265f);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::Text("%u entities", w.aliveCount());
+
+    if (!sandbox.selected) {
+        return;
+    }
+    const world::Entity e = *sandbox.selected;
+    world::Transform& t = w.transform(e);
+    ImGui::DragFloat3("position", t.position.data(), 0.05f);
+    if (ImGui::DragFloat3("rotation (deg)", sandbox.selected_euler_deg.data(), 0.5f)) {
+        const Eigen::Vector3f r = sandbox.selected_euler_deg * (3.14159265f / 180.0f);
+        t.rotation = Eigen::AngleAxisf(r.x(), Eigen::Vector3f::UnitX()) * Eigen::AngleAxisf(r.y(), Eigen::Vector3f::UnitY()) *
+                     Eigen::AngleAxisf(r.z(), Eigen::Vector3f::UnitZ());
+    }
+    ImGui::DragFloat3("scale", t.scale.data(), 0.01f, 0.01f, 100.0f);
+    if (ImGui::Button("Destroy (with children)")) {
+        w.destroy(e);
+        sandbox.selected.reset();
     }
 }
 
@@ -176,6 +240,7 @@ void frame(app::Application& app, Sandbox& sandbox) {
     const auto now = std::chrono::steady_clock::now();
     const f32 dt = std::chrono::duration<f32>(now - sandbox.last_time).count();
     sandbox.last_time = now;
+    sandbox.time += dt;
 
     // The window is resizable, so keep the projection matching the framebuffer.
     if (app.height() > 0) {
@@ -215,18 +280,29 @@ void frame(app::Application& app, Sandbox& sandbox) {
     renderer.beginFrame(*sandbox.camera);
     renderer.setLights(*sandbox.lights);
 
-    const graphics::primitives::scene::Frustum& frustum = sandbox.camera->frustum();
-    submitScene(renderer, sandbox.models, frustum);
-    submitScene(renderer, sandbox.standalone_models, frustum);
+    // Animation edits transforms only -- the renderer never sees these objects directly.
+    if (sandbox.standalone && sandbox.world.valid(*sandbox.standalone)) {
+        sandbox.world.transform(*sandbox.standalone).rotation = Eigen::AngleAxisf(0.5f * sandbox.time, kWorldUp);
+    }
+    if (sandbox.moon && sandbox.world.valid(*sandbox.moon)) {
+        sandbox.world.transform(*sandbox.moon).rotation = Eigen::AngleAxisf(2.0f * sandbox.time, Eigen::Vector3f::UnitX());
+    }
 
-    // Example calls -- establishes the pattern later features (shadow cascades, light
-    // ranges) can copy. No-op unless F3 has turned debug draw on.
-    for (scene::Model& model : sandbox.standalone_models) {
-        for (const scene::ModelPart& part : model.mutableParts()) {
-            const Eigen::Matrix4f world_matrix = model.world_transform * part.transform;
-            const Eigen::AlignedBox3f world_bounds = scene::worldBounds(world_matrix, part.local_bounds);
-            renderer.debugDraw().aabb(world_bounds, Eigen::Vector4f(1.0f, 0.2f, 0.2f, 1.0f));
-        }
+    sandbox.render_system->submit(sandbox.world, sandbox.assets, renderer, sandbox.camera->frustum());
+
+    // Debug AABBs (F3) for the standalone subtree (it + the moon), from the world's matrices.
+    if (const std::optional<world::Entity> root = sandbox.standalone; root && sandbox.world.valid(*root)) {
+        sandbox.world.forEachModel([&](world::Entity e, world::ModelId id, const Eigen::Matrix4f& entity_world) {
+            for (std::optional<world::Entity> cur = e; cur; cur = sandbox.world.parent(*cur)) {
+                if (*cur == *root) {
+                    for (const scene::ModelPart& part : sandbox.assets.model(id).parts()) {
+                        renderer.debugDraw().aabb(scene::worldBounds(entity_world * part.transform, part.local_bounds),
+                                                  Eigen::Vector4f(1.0f, 0.2f, 0.2f, 1.0f));
+                    }
+                    return;
+                }
+            }
+        });
     }
     // F5 freezes a snapshot (see the Sandbox field's comment for why the live frustum is
     // never drawn directly); nothing draws until the first freeze.
@@ -253,14 +329,19 @@ void frame(app::Application& app, Sandbox& sandbox) {
                 }
             }
             ImGui::End();
+
+            if (ImGui::Begin("World")) {
+                entityPanel(sandbox);
+            }
+            ImGui::End();
         });
     });
 }
 
 // Every one of these owns sokol handles, so they have to go before sg_shutdown().
 void cleanup(Sandbox& sandbox) {
-    sandbox.models.clear();
-    sandbox.standalone_models.clear();
+    sandbox.render_system.reset();
+    sandbox.assets = world::Assets{};
     sandbox.lights.reset();
     sandbox.presenter.reset();
     sandbox.renderer.reset();

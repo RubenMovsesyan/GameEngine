@@ -142,6 +142,10 @@ int main(int argc, char** argv) {
 	    "src/scene/model.cpp",
 	    "src/scene/gltf_loader.cpp",
 
+    "src/world/assets.cpp",
+    "src/world/world.cpp",
+    "src/world/render_system.cpp",
+
 
 	    "src/app/application.cpp",
 	    "src/app/cli_parser.cpp",

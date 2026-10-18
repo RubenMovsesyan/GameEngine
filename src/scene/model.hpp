@@ -19,9 +19,7 @@ struct ModelPart {
 // Transform the 8 local corners and re-fit; loose for a rotated box but never smaller than true.
 Eigen::AlignedBox3f worldBounds(const Eigen::Matrix4f& world_matrix, const Eigen::AlignedBox3f& local);
 
-// An asset: a flat collection of meshes, each with its local (glTF node) transform. Holds no
-// placement -- where a copy of it sits in the world is the caller's business (see
-// world::World / world::RenderSystem). One Model can back any number of world entities.
+// Asset: meshes with glTF-node-local transforms. No world placement (see world::World).
 class Model {
     public:
         void addPart(graphics::primitives::scene::StandardMesh mesh, Eigen::Matrix4f transform,

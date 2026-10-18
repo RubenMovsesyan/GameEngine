@@ -10,20 +10,14 @@
 
 namespace world {
 
-// Generational handle. A handle to a destroyed entity stays invalid even after its slot is
-// reused: the slot's generation moves on.
+// Generational handle: stays invalid after destroy, even once the slot is reused.
 struct Entity {
     u32 index = 0;
     u32 generation = 0;
     bool operator==(const Entity&) const = default;
 };
 
-// Host-owned table of entities: local transform, optional parent, optional model. The single
-// place object placement lives -- physics, UI, or a plugin edit transform(e); rendering reads
-// worldMatrix(e) after updateWorldMatrices(). Deliberately not an ECS yet; the API is small so
-// the storage can be swapped for one later.
-//
-// Not thread-safe. Touch from one thread (the frame callback, today).
+// Entities with local transform, optional parent, optional model. Not thread-safe.
 class World {
     public:
         Entity create(const Transform& local = {});
@@ -35,17 +29,14 @@ class World {
         Transform& transform(Entity e);
         const Transform& transform(Entity e) const;
 
-        // nullopt detaches. Rejects (logs, no-op) a parent that is invalid, `child` itself, or a
-        // descendant of `child` (would make a cycle). Keeps the child's LOCAL transform, so its
-        // world placement changes to follow the new parent.
+        // nullopt detaches; a cycle-forming or invalid parent is rejected (logged, no-op).
         void setParent(Entity child, std::optional<Entity> parent);
         std::optional<Entity> parent(Entity e) const;
 
         void setModel(Entity e, std::optional<ModelId> model);
         std::optional<ModelId> model(Entity e) const;
 
-        // Recomputes every live entity's world matrix (parent_world * compose(local)). Call once
-        // per frame after all transform edits, before reading worldMatrix().
+        // Once per frame, after transform edits, before reading worldMatrix().
         void updateWorldMatrices();
         // As of the last updateWorldMatrices().
         const Eigen::Matrix4f& worldMatrix(Entity e) const;

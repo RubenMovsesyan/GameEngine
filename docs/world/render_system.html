@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>world::RenderSystem — GameEngine</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/gltf_loader.html">loadGltf</a>
+
+  <h4>world</h4>
+  <a href="../world/world.html">World</a>
+  <a href="../world/assets.html">Assets</a>
+  <a class="here" href="../world/render_system.html">RenderSystem</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+</nav>
+
+<main>
+
+<h1><code>world::RenderSystem</code></h1>
+<p class="lede">Turns a <code>World</code> into <code>DeferredRenderer</code> draws, batching every entity that shares a model part into one instanced call.</p>
+
+<h2>Role</h2>
+<p>
+  The bridge between placement and rendering. Each frame <code>submit()</code>:
+</p>
+<ol>
+  <li>calls <code>world.updateWorldMatrices()</code>;</li>
+  <li>for every entity with a model and every part of it, computes
+      <code>entity_world * part.transform</code> and the part's world AABB
+      (<a href="../scene/model.html"><code>scene::worldBounds</code></a>);</li>
+  <li>drops the instance into that part's <em>visible</em> list if the AABB passes the camera
+      <a href="../graphics/frustum.html"><code>Frustum</code></a>, else its <em>shadow-only</em> list;</li>
+  <li>streams each non-empty list into a persistent
+      <a href="../graphics/mesh.html"><code>InstanceBatch</code></a> and submits it with an identity
+      per-draw model matrix (the instances already carry full world matrices).</li>
+</ol>
+
+<h2>Depends on / depended on by</h2>
+<p>
+  Depends on <a href="world.html"><code>World</code></a>, <a href="assets.html"><code>Assets</code></a>,
+  <code>graphics::renderers::DeferredRenderer</code>, <code>InstanceBatch</code>,
+  <code>Frustum</code>. Owned by the host next to the renderer (<code>sandbox/model_test</code>).
+</p>
+
+<h2>Public API</h2>
+<pre><code>class RenderSystem {
+    public:
+        // Once per frame, between renderer.beginFrame() and renderer.render().
+        void submit(World&amp; world, const Assets&amp; assets, graphics::renderers::DeferredRenderer&amp; renderer,
+                    const graphics::primitives::scene::Frustum&amp; frustum);
+};</code></pre>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li><strong>Two batches per part keep culling alive under batching.</strong> One instanced draw can't be partly culled, so culled entities go into a second batch submitted with <code>camera_visible = false</code>: skipped by the G-buffer pass, still drawn into the shadow cascades. An object off-screen still casts its shadow into view.</li>
+  <li><strong>Batches persist across frames.</strong> The CPU instance vectors are cleared and refilled each frame, but the <code>InstanceBatch</code> (and its GPU buffer) is reused; it only reallocates when an instance count outgrows capacity.</li>
+  <li><strong>Lifetime.</strong> The renderer's queued draw items copy only the sokol buffer id and a <code>Material</code> pointer, valid until <code>render()</code>. Keep the <code>RenderSystem</code> and <code>Assets</code> alive alongside the renderer, and destroy both before <code>sg_shutdown()</code>.</li>
+  <li><strong>Every model draws instanced</strong>, even a single entity (instance count 1). One code path; the per-draw cost of the instanced pipeline is negligible.</li>
+  <li>Tied to <code>DeferredRenderer</code> today — <code>submit()</code> is renderer-specific by convention, not part of the <code>graphics::Renderer</code> concept. Another renderer would get its own submit function here.</li>
+</ul>
+
+<footer>Source: <code>src/world/render_system.hpp</code>, <code>src/world/render_system.cpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

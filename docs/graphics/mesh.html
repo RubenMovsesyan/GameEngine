@@ -11,35 +11,50 @@
 
 <nav>
   <a class="brand" href="../index.html">Game<span>Engine</span></a>
-  <span class="tag">C++23 · Vulkan · NVRHI · Linux</span>
-
-  <h4>gpu</h4>
-  <a href="../gpu/instance.html">Instance</a>
-  <a href="../gpu/device.html">Device</a>
-  <a href="../gpu/swapchain.html">Swapchain</a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
 
   <h4>graphics</h4>
-  <a href="camera.html">Camera</a>
-  <a href="frustum.html">Frustum</a>
-  <a href="light.html">Light</a>
-  <a href="light_manager.html">LightManager</a>
-  <a href="material.html">Material</a>
-  <a class="here" href="mesh.html">Mesh</a>
-  <a href="post_process_chain.html">PostProcessChain</a>
-  <a href="renderer.html">Renderer</a>
-  <a href="skybox.html">Skybox</a>
-  <a href="surface.html">Surface</a>
-  <a href="texture.html">Texture</a>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a class="here" href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
   <a href="../scene/gltf_loader.html">loadGltf</a>
 
+  <h4>world</h4>
+  <a href="../world/world.html">World</a>
+  <a href="../world/assets.html">Assets</a>
+  <a href="../world/render_system.html">RenderSystem</a>
+
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
   <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
   <a href="../app/input_state.html">InputState</a>
-  <a href="../app/window.html">Window</a>
   <a href="../app/worker.html">Worker</a>
 
   <h4>utils</h4>
@@ -49,25 +64,29 @@
 <main>
 
 <h1><code>graphics::primitives::scene::Mesh</code></h1>
-<p class="lede">A C++20 concept, not a class: anything with a vertex buffer, an index buffer, and an instance count. <code>StandardMesh</code> and <code>InstancedMesh</code> are the two things that satisfy it.</p>
+<p class="lede">A concept, not a class: anything with a vertex buffer, an index buffer, an index count, and an instance count. <code>StandardMesh</code> and <code>InstanceBatch</code> satisfy it.</p>
 
 <h2>Role</h2>
 <p>
-  <code>Mesh</code> used to be one concrete class. It became a concept so <code>Renderer::renderMesh()</code>
-  and <code>scene::Model</code> could work with either a single non-instanced mesh or a mesh drawn many
-  times with per-instance transforms, without an inheritance hierarchy or a runtime type tag —
-  <code>std::same_as</code>-checked structural requirements instead, verified at compile time via
-  <code>static_assert(Mesh&lt;StandardMesh&gt;)</code>/<code>static_assert(Mesh&lt;InstancedMesh&gt;)</code>
-  right below each class (same pattern as <a href="../utils/display.html">Display</a>).
+  Lets <code>DeferredRenderer::submit&lt;T&gt;()</code> draw either a single mesh or a mesh drawn
+  many times without inheritance or a runtime tag — structural requirements checked at compile
+  time with <code>static_assert(Mesh&lt;...&gt;)</code> below each type.
+</p>
+<p>
+  <code>StandardMesh</code> owns geometry. <code>InstanceBatch</code> shares a
+  <code>StandardMesh</code>'s geometry and owns only a per-frame instance buffer; it stores no
+  transforms of its own. Whoever owns placement (today
+  <a href="../world/render_system.html"><code>world::RenderSystem</code></a>) rebuilds the
+  instance list every frame and hands it to <code>update()</code>.
 </p>
 
 <h2>Depends on / depended on by</h2>
 <p>
-  Both concrete types depend on <code>gpu::Device</code>. <code>StandardMesh</code> is built by
-  <code>scene::loadGltf</code> (one per glTF primitive); either type can end up inside a
-  <code>scene::ModelPart</code> via <code>scene::ModelPart::convertToStandard()</code>/
-  <code>convertToInstanced()</code>. Drawn by the templated
-  <code>graphics::Renderer::renderMesh&lt;T&gt;()</code>, explicitly instantiated for both types.
+  Built on <code>gpu::BufferHandle</code> / sokol buffers. <code>StandardMesh</code> is created by
+  <code>scene::loadGltf</code> (one per glTF primitive) and lives in
+  <a href="../scene/model.html"><code>scene::ModelPart</code></a>. <code>InstanceBatch</code> is
+  created and filled by <code>world::RenderSystem</code>. Both drawn by
+  <code>DeferredRenderer::submit&lt;T&gt;()</code>, explicitly instantiated for each.
 </p>
 
 <h2>Public API</h2>
@@ -77,124 +96,88 @@
     Eigen::Vector2f uv;
 };
 
-// Inverse-transpose of the model matrix's linear block, padded back to mat4.
-inline Eigen::Matrix4f normalMatrix(const Eigen::Matrix4f& model);
+// Inverse-transpose of mat3(model), padded to mat4; correct under non-uniform scale.
+inline Eigen::Matrix4f normalMatrix(const Eigen::Matrix4f&amp; model) {
+    Eigen::Matrix4f n = Eigen::Matrix4f::Identity();
+    n.block&lt;3, 3&gt;(0, 0) = model.block&lt;3, 3&gt;(0, 0).inverse().transpose();
+    return n;
+}
 
-// One instance's per-draw data: world transform + its precomputed normal matrix.
+// Per-instance vertex data: world transform + its precomputed normal matrix.
 struct InstanceData {
     Eigen::Matrix4f transform;
-    Eigen::Matrix4f normal_matrix;
+    Eigen::Matrix4f normal_matrix; // normalMatrix(transform)
 };
 
+// Anything drawable: a vertex buffer, an index buffer, and how many instances to draw.
 template &lt;typename T&gt;
 concept Mesh = requires(const T&amp; value) {
-    { value.vertexBuffer() } -&gt; std::same_as&lt;nvrhi::IBuffer*&gt;;
-    { value.indexBuffer() } -&gt; std::same_as&lt;nvrhi::IBuffer*&gt;;
+    { value.vertexBuffer() } -&gt; std::same_as&lt;sg_buffer&gt;;
+    { value.indexBuffer() } -&gt; std::same_as&lt;sg_buffer&gt;;
     { value.indexCount() } -&gt; std::same_as&lt;u32&gt;;
     { value.instanceCount() } -&gt; std::same_as&lt;u32&gt;;
 };
 
+// A single non-instanced mesh: a vertex buffer and an index buffer, both GPU-resident.
 class StandardMesh {
-    static StandardMesh create(const gpu::Device&amp;, std::span&lt;const Vertex&gt; vertices, std::span&lt;const u32&gt; indices);
-    static StandardMesh fromInstanced(const InstancedMesh&amp;);   // shares buffers, drops instance data
+    public:
+        static StandardMesh create(std::span&lt;const Vertex&gt; vertices, std::span&lt;const u32&gt; indices);
 
-    nvrhi::IBuffer* vertexBuffer() const;
-    nvrhi::IBuffer* indexBuffer() const;
-    u32 indexCount() const;
-    u32 instanceCount() const;   // always 1
+        sg_buffer vertexBuffer() const { return m_vertices ? *m_vertices : sg_buffer{}; }
+        sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }
+        u32 indexCount() const { return m_index_count; }
+        u32 instanceCount() const { return 1; }
+
+    private:
+        friend class InstanceBatch;
+
+        StandardMesh() = default;
+
+        gpu::BufferHandle m_vertices;
+        gpu::BufferHandle m_indices;
+        u32 m_index_count = 0;
 };
 
-class InstancedMesh {
-    static InstancedMesh create(const gpu::Device&amp;, std::span&lt;const Vertex&gt; vertices, std::span&lt;const u32&gt; indices);
-    static InstancedMesh fromStandard(const StandardMesh&amp;);    // shares buffers, starts with 0 instances
+static_assert(Mesh&lt;StandardMesh&gt;);
 
-    nvrhi::IBuffer* vertexBuffer() const;
-    nvrhi::IBuffer* indexBuffer() const;
-    u32 indexCount() const;
-    u32 instanceCount() const;
+// A StandardMesh&#x27;s geometry drawn N times; instance data rewritten every frame via update().
+class InstanceBatch {
+    public:
+        // Shares the source&#x27;s vertex/index buffers -- no re-upload. Starts with zero instances.
+        static InstanceBatch fromStandard(const StandardMesh&amp;);
 
-    u32 addInstance(const Eigen::Matrix4f&amp; transform);
-    void removeInstance(u32 index);
-    Eigen::Matrix4f* mutableInstance(u32 index);   // returns &amp;InstanceData::transform
+        sg_buffer vertexBuffer() const { return m_vertices ? *m_vertices : sg_buffer{}; }
+        sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }
+        u32 indexCount() const { return m_index_count; }
+        u32 instanceCount() const { return m_count; }
+        sg_buffer instanceBuffer() const { return m_instance_buffer ? *m_instance_buffer : sg_buffer{}; }
 
-    nvrhi::IBuffer* instanceBuffer() const;
-    void uploadIfDirty(const gpu::Device&amp;);
-};</code></pre>
+        // Write-transient: call every frame the batch is drawn, before it is bound.
+        void update(std::span&lt;const InstanceData&gt; instances);
+
+    private:
+        InstanceBatch() = default;
+
+        gpu::BufferHandle m_vertices;
+        gpu::BufferHandle m_indices;
+        u32 m_index_count = 0;
+
+        gpu::BufferHandle m_instance_buffer;
+        u32 m_capacity = 0;
+        u32 m_count = 0;
+};
+
+static_assert(Mesh&lt;InstanceBatch&gt;);</code></pre>
 
 <h2>Worth knowing</h2>
 <ul>
-  <li>
-    <strong>Private constructor + static factory</strong> on both classes — matches every
-    GPU-resource class in this engine (<code>Surface</code> does the same); protects the invariant
-    that a mesh always has real, uploaded buffers. This is also why the concept only requires
-    accessors, never a constructor: construction is deliberately not part of the shared interface.
-  </li>
-  <li>
-    <strong><code>instanceCount()</code> always returns at least 1</strong> — a non-instanced draw
-    is just an instanced draw with one instance. This matches
-    <code>nvrhi::DrawArguments::instanceCount</code>'s own default of <code>1</code>, so
-    <code>Renderer::renderMesh()</code> can call
-    <code>.setInstanceCount(mesh.instanceCount())</code> unconditionally for either type without a
-    branch.
-  </li>
-  <li>
-    <strong><code>fromInstanced()</code>/<code>fromStandard()</code> reuse the source's GPU
-    buffers</strong> instead of re-uploading vertex/index data — they only copy the
-    <code>nvrhi::BufferHandle</code>s (which is why they take a <code>const&amp;</code> to the
-    other type and only call its public accessors, no friend declarations needed). Converting
-    <code>InstancedMesh</code> → <code>StandardMesh</code> is lossy: the per-instance transform
-    list is simply not carried over. Nothing here reads GPU memory back to CPU, so there's no way
-    to recover it after the fact — this only works because
-    <code>scene::ModelPart::convertToStandard()</code>/<code>convertToInstanced()</code> is the
-    only caller, and it treats the loss as expected.
-  </li>
-  <li>
-    <strong>Dirty-flag upload, not automatic sync.</strong> <code>addInstance()</code>/
-    <code>removeInstance()</code>/<code>mutableInstance()</code> only touch the CPU-side
-    <code>std::vector&lt;InstanceData&gt;</code> and set a dirty flag;
-    <code>uploadIfDirty()</code> is what actually rebuilds <code>instanceBuffer()</code> from
-    scratch (no partial updates) and clears the flag. <code>mutableInstance()</code> marks dirty
-    <em>unconditionally</em> on every call, same reasoning as
-    <a href="camera.html">Camera</a>'s <code>mutablePosition()</code>: the class can't know
-    whether the caller actually wrote a different value through the returned pointer.
-  </li>
-  <li>
-    <strong>Normals need the inverse-transpose, not <code>mat3(model)</code>.</strong>
-    <code>mat3(model)</code> transforms a normal correctly only for rotation plus
-    <em>uniform</em> scale; non-uniform scale skews the normal off the surface and every
-    lit pixel is then wrong. <code>normalMatrix()</code> returns
-    <code>transpose(inverse(mat3(model)))</code>, padded to a full <code>mat4</code> so it
-    drops into a push constant or vertex attribute without std140/std430 column-padding
-    surprises — only the <code>3&times;3</code> block is ever read. The non-instanced
-    <a href="renderer.html">Renderer</a> path computes it per draw from the model matrix
-    and ships it in the G-buffer push constant; see
-    <a href="../scene/gltf_loader.html">loadGltf</a> for the matching fix on light
-    directions.
-  </li>
-  <li>
-    <strong><code>InstanceData</code> carries a precomputed per-instance normal matrix.</strong>
-    Each instance buffer entry is <code>{transform, normal_matrix}</code>, not a bare
-    <code>mat4</code>. <code>uploadIfDirty()</code> recomputes <em>every</em> instance's
-    <code>normal_matrix</code> from its <code>transform</code> before re-uploading — it
-    can't tell which transforms a <code>mutableInstance()</code> caller rewrote, and the
-    whole buffer is rebuilt from scratch anyway. The instanced vertex shader then
-    multiplies the per-draw normal matrix by the per-instance one (normal matrix of a
-    product is the product of the normal matrices), so the shader never does a matrix
-    inverse per vertex. This is why the instance buffer's stride is
-    <code>sizeof(InstanceData)</code> and the instanced pipeline binds two
-    four-location <code>mat4</code> attributes at slot 1, not one.
-  </li>
-  <li>
-    <strong><code>uploadIfDirty()</code> can't run while a frame's command list is open.</strong>
-    <code>gpu::Device::createBuffer()</code> opens its own immediate command list internally: the
-    same "two immediate command lists open at once" class of bug this engine hit before with
-    <code>LightManager</code>'s lazy build. <code>Renderer::renderMesh&lt;T&gt;()</code> calls
-    <code>uploadIfDirty()</code> automatically every frame (so future per-frame instance edits
-    stay in sync), but the <em>first</em> upload — right after populating instances, before the
-    render loop's first <code>beginFrame()</code> — has to happen explicitly by the caller, same
-    as <code>LightManager::build()</code>. See
-    <a href="renderer.html">Renderer</a>'s notes on the instanced pipeline for the full story.
-  </li>
+  <li><strong><code>InstanceBatch</code> replaced <code>InstancedMesh</code>.</strong> <code>InstancedMesh</code> stored its own transform list and rebuilt its GPU buffer from scratch (destroy + create) on every change — wrong owner for placement, and unusable for anything animated. <code>InstanceBatch</code> keeps the geometry/instance split but moves the transforms out to the world.</li>
+  <li><strong>Write-transient instance buffer.</strong> Created with <code>usage.write_transient = true</code> and filled with <code>sg_write_buffer_transient()</code>: sokol's path for data written by the CPU and consumed in the same frame. Consequence: the batch must be written every frame it is drawn, before it is bound — binding an unwritten transient buffer is a sokol validation error. <code>RenderSystem</code> only submits batches it wrote that frame.</li>
+  <li><strong>Grows, never shrinks.</strong> When the instance count exceeds capacity the buffer is recreated at <code>max(n, 2 &times; capacity)</code>; otherwise it is reused.</li>
+  <li><strong><code>fromStandard()</code> shares buffers.</strong> It copies the <code>gpu::BufferHandle</code>s, so no vertex/index re-upload; the geometry stays alive as long as either object holds it.</li>
+  <li><strong>Normals need the inverse-transpose.</strong> <code>mat3(model)</code> is only correct for rotation plus uniform scale. <code>normalMatrix()</code> returns <code>transpose(inverse(mat3(model)))</code> padded to <code>mat4</code>. Each <code>InstanceData</code> carries its precomputed normal matrix, so the instanced vertex shader never inverts per vertex; it multiplies the per-draw and per-instance normal matrices (normal matrix of a product is the product of the normal matrices).</li>
+  <li><strong>Instance data holds full world matrices.</strong> The instanced shader computes <code>model * inst_transform</code>; batches submit <code>model = identity</code>.</li>
+  <li>Private constructor + static factory on both types: a mesh always has real buffers.</li>
 </ul>
 
 <footer>Source: <code>src/graphics/primitives/scene/mesh.hpp</code>, <code>src/graphics/primitives/scene/mesh.cpp</code></footer>

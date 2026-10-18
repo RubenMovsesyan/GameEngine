@@ -11,35 +11,50 @@
 
 <nav>
   <a class="brand" href="../index.html">Game<span>Engine</span></a>
-  <span class="tag">C++23 · Vulkan · NVRHI · Linux</span>
-
-  <h4>gpu</h4>
-  <a href="../gpu/instance.html">Instance</a>
-  <a href="../gpu/device.html">Device</a>
-  <a href="../gpu/swapchain.html">Swapchain</a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
 
   <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+
+  <h4>graphics · primitives/scene</h4>
   <a href="../graphics/camera.html">Camera</a>
   <a href="../graphics/frustum.html">Frustum</a>
   <a href="../graphics/light.html">Light</a>
-  <a href="../graphics/light_manager.html">LightManager</a>
   <a href="../graphics/material.html">Material</a>
   <a href="../graphics/mesh.html">Mesh</a>
-  <a href="../graphics/post_process_chain.html">PostProcessChain</a>
-  <a href="../graphics/renderer.html">Renderer</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
   <a href="../graphics/skybox.html">Skybox</a>
-  <a href="../graphics/surface.html">Surface</a>
   <a href="../graphics/texture.html">Texture</a>
 
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+
   <h4>scene</h4>
-  <a class="here" href="model.html">Model</a>
-  <a href="gltf_loader.html">loadGltf</a>
+  <a class="here" href="../scene/model.html">Model</a>
+  <a href="../scene/gltf_loader.html">loadGltf</a>
+
+  <h4>world</h4>
+  <a href="../world/world.html">World</a>
+  <a href="../world/assets.html">Assets</a>
+  <a href="../world/render_system.html">RenderSystem</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
   <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
   <a href="../app/input_state.html">InputState</a>
-  <a href="../app/window.html">Window</a>
   <a href="../app/worker.html">Worker</a>
 
   <h4>utils</h4>
@@ -49,138 +64,60 @@
 <main>
 
 <h1><code>scene::Model</code></h1>
-<p class="lede">A flat collection of meshes, each with its own local transform and material, plus one world placement for the whole group. Geometry only — no lights, no Camera or Renderer knowledge.</p>
+<p class="lede">An asset: a flat collection of meshes, each with its glTF-node-local transform, material, and mesh-space bounds. Holds no world placement.</p>
 
 <h2>Role</h2>
 <p>
-  Pure data — <code>Model</code> has no <code>render()</code> method and never mentions
-  <code>Camera</code> or <code>Renderer</code>. Culling and submission are the caller's
-  job: for each part, combine <code>model.world_transform * part.transform</code>, decide
-  visibility against whatever <a href="../graphics/frustum.html"><code>Frustum</code></a>
-  the caller is culling with, and call
-  <a href="../graphics/renderer.html"><code>Renderer::submit()</code></a>. See
-  <code>submitScene()</code> in <code>sandbox/model_test/model_test.cpp</code> for the reference
-  loop — that function, not <code>Model</code> or <code>Camera</code>, is what ties "a
-  group of models" to "a camera" for one frame. No node hierarchy or scene graph beyond
-  the flat part list — see <a href="gltf_loader.html">loadGltf</a> for how a glTF node
-  tree collapses into it. Each part can independently be a <code>StandardMesh</code> or an
-  <code>InstancedMesh</code> — see <a href="../graphics/material.html">Material</a>
-  <a href="../graphics/mesh.html">Mesh</a>.
+  Pure, shared asset data. A <code>Model</code> says what an object looks like, never where
+  it is. Placement lives in <a href="../world/world.html"><code>world::World</code></a>: any
+  number of entities can reference one <code>Model</code> through
+  <a href="../world/assets.html"><code>world::Assets</code></a>, and
+  <a href="../world/render_system.html"><code>world::RenderSystem</code></a> combines
+  <code>entity_world * part.transform</code> at submit time. No node hierarchy beyond the flat
+  part list — see <a href="gltf_loader.html">loadGltf</a> for how a glTF node tree collapses
+  into each part's <code>transform</code>.
 </p>
 
 <h2>Depends on / depended on by</h2>
 <p>
-  Depends on <a href="../graphics/mesh.html"><code>graphics::primitives::scene::Mesh</code></a> (the concept,
-  <code>StandardMesh</code>, <code>InstancedMesh</code>) and
-  <a href="../graphics/material.html"><code>Material</code></a> only — no
-  <code>Renderer</code>, no <code>Camera</code>. Built by <code>scene::loadGltf</code>,
-  which returns a <code>std::vector&lt;Model&gt;</code> directly (one per glTF scene root
-  node that contributes a mesh); nothing owns a single <code>Model</code> on its
-  behalf — the old <code>scene::Scene</code> wrapper that used to hold one no longer exists.
+  Depends on <a href="../graphics/mesh.html"><code>StandardMesh</code></a> and
+  <a href="../graphics/material.html"><code>Material</code></a> only — no renderer, no camera.
+  Built by <code>scene::loadGltf</code> (one per glTF scene root node that contributes a mesh).
+  Owned by <code>world::Assets</code>; read by <code>world::RenderSystem</code>.
 </p>
 
 <h2>Public API</h2>
 <pre><code>struct ModelPart {
-    std::variant&lt;graphics::primitives::scene::StandardMesh, graphics::primitives::scene::InstancedMesh&gt; mesh;
-    Eigen::Matrix4f transform;        // local to the model's own origin
+    graphics::primitives::scene::StandardMesh mesh;
+    Eigen::Matrix4f transform; // glTF node transform, local to the model&#x27;s own origin
     graphics::primitives::scene::Material material;
-    Eigen::AlignedBox3f local_bounds; // mesh-space AABB, pre-transform; for frustum culling
-
-    void convertToStandard();    // shares buffers, no re-upload; warns and no-ops if already that kind
-    void convertToInstanced();   // lossy for the reverse direction -- see graphics::primitives::scene::Mesh
+    Eigen::AlignedBox3f local_bounds; // mesh-space AABB (pre-transform); for frustum culling
 };
 
 // Transform the 8 local corners and re-fit; loose for a rotated box but never smaller than true.
-Eigen::AlignedBox3f worldBounds(const Eigen::Matrix4f& world_matrix, const Eigen::AlignedBox3f& local);
+Eigen::AlignedBox3f worldBounds(const Eigen::Matrix4f&amp; world_matrix, const Eigen::AlignedBox3f&amp; local);
 
+// Asset: meshes with glTF-node-local transforms. No world placement (see world::World).
 class Model {
-    // Placed on top of every part's own transform by the caller. Identity by default --
-    // a Model with no placement set renders exactly where its parts' transforms already put it.
-    Eigen::Matrix4f world_transform = Eigen::Matrix4f::Identity();
+    public:
+        void addPart(graphics::primitives::scene::StandardMesh mesh, Eigen::Matrix4f transform,
+                     graphics::primitives::scene::Material material, Eigen::AlignedBox3f local_bounds);
 
-    template &lt;graphics::primitives::scene::Mesh T&gt;
-    void addPart(T mesh, Eigen::Matrix4f transform, graphics::primitives::scene::Material material, Eigen::AlignedBox3f local_bounds);
+        u32 partCount() const { return static_cast&lt;u32&gt;(m_parts.size()); }
+        const std::vector&lt;ModelPart&gt;&amp; parts() const { return m_parts; }
 
-    u32 partCount() const;
-    std::vector&lt;ModelPart&gt;& mutableParts();
+    private:
+        std::vector&lt;ModelPart&gt; m_parts;
 };</code></pre>
 
 <h2>Worth knowing</h2>
 <ul>
-  <li>
-    <strong>Meshes only, deliberately.</strong> An earlier version of this class also
-    held <code>Light</code>s directly, which didn't make sense — a light illuminates a
-    model, it isn't a kind of geometry. A later version wrapped <code>Model</code>s and
-    <code>Light</code>s together in a <code>scene::Scene</code>, which turned out to buy
-    nothing either — every load produced exactly one <code>Model</code>, so the wrapper
-    just added a layer around a list that was already the right shape.
-    <a href="gltf_loader.html">loadGltf</a> now returns
-    <code>std::vector&lt;Model&gt;</code> and <code>std::vector&lt;Light&gt;</code>
-    directly.
-  </li>
-  <li>No static factory — unlike <code>Mesh</code>/<code>Surface</code>, <code>Model</code> doesn't allocate any GPU resource itself, it just aggregates already-created meshes, so ordinary construction + <code>addPart()</code> is enough.</li>
-  <li>
-    <strong><code>addPart&lt;T&gt;()</code> is templated, constrained by <code>graphics::primitives::scene::Mesh</code>,
-    and explicitly instantiated</strong> for <code>StandardMesh</code>/<code>InstancedMesh</code>
-    in <code>model.cpp</code> — same pattern as <code>Renderer::renderMesh&lt;T&gt;()</code>. Keeps
-    the real function body out of the header while still accepting either mesh kind at the call
-    site; a third <code>Mesh</code>-satisfying type would need its own explicit instantiation line
-    added. Its trailing <code>local_bounds</code> is the mesh-space AABB
-    <a href="gltf_loader.html">loadGltf</a> computes per primitive (from the glTF
-    <code>POSITION</code> accessor's declared <code>min</code>/<code>max</code>, or a
-    vertex scan when those are absent).
-  </li>
-  <li>
-    <strong>Culling lives in the caller's loop, not on <code>Model</code>.</strong>
-    <code>worldBounds()</code> (a free function, promoted out of a caller's private
-    helper) transforms the eight local corners by
-    <code>model.world_transform * part.transform</code> and re-fits an axis-aligned box
-    around them — loose for a rotated box but never smaller than the true bounds, so it
-    never culls something visible. <code>submitScene()</code> in
-    <code>sandbox/model_test/model_test.cpp</code> is the reference: it only culls
-    <code>StandardMesh</code> parts against
-    <a href="../graphics/frustum.html"><code>Frustum::intersects()</code></a>;
-    <code>InstancedMesh</code> parts are always submitted, since their per-instance
-    transforms live in the instance buffer and aren't culled yet, so one part's AABB
-    can't stand in for the whole grid.
-  </li>
-  <li>
-    <strong><code>mutableParts()</code> returns <code>ModelPart&amp;</code>, not
-    <code>const</code></strong> — a caller submitting an <code>InstancedMesh</code> part
-    needs mutable access so it can upload a dirty instance buffer and clear the flag
-    (<code>InstancedMesh::uploadIfDirty()</code>) before drawing.
-    <code>StandardMesh</code> parts pay the same non-<code>const</code> requirement for
-    free even though they never actually mutate.
-  </li>
-  <li>
-    Dispatching to the right <code>Renderer::submit&lt;T&gt;()</code> instantiation happens
-    via <code>std::visit</code> over <code>ModelPart::mesh</code> with a generic lambda in
-    the caller's loop — the compiler picks the right template instantiation per
-    alternative, no manual type switch needed.
-  </li>
-  <li>
-    <strong><code>material</code> is always present and rides along, untouched by
-    <code>Model</code> itself.</strong> <code>addPart()</code>'s trailing
-    <code>Material</code> parameter has no default — building one needs a
-    <code>gpu::Device</code>, so unlike the old
-    <code>std::optional&lt;Texture&gt; = std::nullopt</code> shape, there's no
-    device-free default to fall back to. <code>scene::loadGltf</code> is the only
-    caller and always builds a real one via <code>loadMaterial()</code>, including for
-    a primitive with no glTF material at all (defaults, both textures absent). Whatever
-    the <code>Material</code> holds just gets forwarded into
-    <code>Renderer::renderMesh()</code> during <code>render()</code> — optionality (a
-    texture present or not, still background-loading or not) lives entirely inside
-    <code>Material</code>/<code>Texture</code> now, one level down from
-    <code>Model</code>.
-  </li>
-  <li>
-    <strong>No CPU-side vertex/index retention.</strong> <code>convertToStandard()</code>/
-    <code>convertToInstanced()</code> reuse the existing GPU buffers rather than rebuilding from
-    original geometry (which <code>ModelPart</code> doesn't keep a copy of) — see
-    <a href="../graphics/mesh.html"><code>StandardMesh::fromInstanced()</code>/<code>InstancedMesh::fromStandard()</code></a>.
-    Converting instanced → standard therefore drops the per-instance transform list; there's no
-    way to recover it afterward.
-  </li>
+  <li><strong>No <code>world_transform</code> any more.</strong> Earlier versions carried one placement per <code>Model</code>, so a second copy on screen meant loading the glTF twice. Placement moved to <code>world::World</code> so physics and UI edit entities, and assets stay immutable and shared.</li>
+  <li><strong>Parts are always <code>StandardMesh</code>.</strong> The old <code>std::variant&lt;StandardMesh, InstancedMesh&gt;</code> and <code>convertToStandard()</code>/<code>convertToInstanced()</code> are gone: instancing is no longer a property of the asset. <code>RenderSystem</code> builds an <code>InstanceBatch</code> per part from all entities that use it.</li>
+  <li><strong><code>parts()</code> is <code>const</code>.</strong> Nothing mutates an asset at draw time now; the old mutable accessor existed only so callers could flush a dirty <code>InstancedMesh</code> buffer.</li>
+  <li><strong>Meshes only, deliberately.</strong> Lights come back from <a href="gltf_loader.html">loadGltf</a> as a separate list — a light illuminates a model, it isn't geometry.</li>
+  <li><strong><code>worldBounds()</code></strong> transforms the eight local corners and re-fits an axis-aligned box: loose for a rotated box but never smaller than the true bounds, so frustum culling never drops something visible. <code>local_bounds</code> comes from the glTF <code>POSITION</code> accessor's <code>min</code>/<code>max</code>, or a vertex scan when absent.</li>
+  <li>No static factory — <code>Model</code> allocates no GPU resource itself; it aggregates already-created meshes.</li>
 </ul>
 
 <footer>Source: <code>src/scene/model.hpp</code>, <code>src/scene/model.cpp</code></footer>

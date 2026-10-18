@@ -11,19 +11,10 @@
 
 namespace world {
 
-// Turns a World into DeferredRenderer draws. Every entity that shares a model part is drawn
-// as one instanced call: each frame the system rebuilds that part's instance list from the
-// entities' world matrices and streams it into a persistent InstanceBatch.
-//
-// Per part there are two batches: entities whose world bounds pass the camera frustum
-// (G-buffer + shadows) and the rest (shadow-only), so frustum culling survives batching.
-//
-// Owns sokol buffers that the renderer's queued draws reference until render() -- keep it
-// alive alongside the renderer, destroy before sg_shutdown(). Frame-callback thread only.
+// World -> batched instanced DeferredRenderer draws. Must outlive renderer.render() each frame.
 class RenderSystem {
     public:
-        // Updates world matrices, then submits every model-bearing entity. Call between
-        // renderer.beginFrame() and renderer.render(), once per frame.
+        // Once per frame, between renderer.beginFrame() and renderer.render().
         void submit(World& world, const Assets& assets, graphics::renderers::DeferredRenderer& renderer,
                     const graphics::primitives::scene::Frustum& frustum);
 

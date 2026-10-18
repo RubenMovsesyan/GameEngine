@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>world::World — GameEngine</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/gltf_loader.html">loadGltf</a>
+
+  <h4>world</h4>
+  <a class="here" href="../world/world.html">World</a>
+  <a href="../world/assets.html">Assets</a>
+  <a href="../world/render_system.html">RenderSystem</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+</nav>
+
+<main>
+
+<h1><code>world::World</code></h1>
+<p class="lede">Host-owned table of entities. Each entity has a local <code>Transform</code>, an optional parent, and an optional model. The one place object placement lives.</p>
+
+<h2>Role</h2>
+<p>
+  Decouples <em>where an object is</em> from <em>how it is drawn</em>. Physics, UI, animation, or
+  a future plugin edits <code>transform(e)</code>; nothing on the render side stores a
+  placement. Once per frame <code>updateWorldMatrices()</code> composes every entity's world
+  matrix (<code>parent_world * compose(local)</code>), and
+  <a href="render_system.html"><code>RenderSystem</code></a> reads those matrices to build draws.
+</p>
+<p>
+  Deliberately <strong>not an ECS</strong>. Components are fixed fields on a slot (transform,
+  parent, model). The public API is small — create, destroy, transform, parent, model, iterate —
+  so the storage can later become EnTT or a homegrown sparse-set ECS without touching callers.
+</p>
+
+<h2>Depends on / depended on by</h2>
+<p>
+  Depends on <code>world::Transform</code> (<code>src/world/transform.hpp</code>, header-only)
+  and <a href="assets.html"><code>world::ModelId</code></a>. No graphics dependency.
+  Read by <a href="render_system.html"><code>world::RenderSystem</code></a>; driven by
+  <code>sandbox/model_test</code> (grid, animated parent + child "moon", ImGui entity panel).
+</p>
+
+<h2>Public API</h2>
+<pre><code>struct Transform {
+    Eigen::Vector3f position = Eigen::Vector3f::Zero();
+    Eigen::Quaternionf rotation = Eigen::Quaternionf::Identity();
+    Eigen::Vector3f scale = Eigen::Vector3f::Ones();
+};
+
+// T * R * S.
+inline Eigen::Matrix4f compose(const Transform&amp; t) {
+    Eigen::Matrix4f m = Eigen::Matrix4f::Identity();
+    m.block&lt;3, 3&gt;(0, 0) = t.rotation.normalized().toRotationMatrix() * t.scale.asDiagonal();
+    m.block&lt;3, 1&gt;(0, 3) = t.position;
+    return m;
+}
+
+struct Entity {
+    u32 index = 0;
+    u32 generation = 0;
+    bool operator==(const Entity&amp;) const = default;
+};
+
+// Entities with local transform, optional parent, optional model. Not thread-safe.
+class World {
+    public:
+        Entity create(const Transform&amp; local = {});
+        // Destroys `e` and every descendant. No-op on an invalid handle.
+        void destroy(Entity e);
+        bool valid(Entity e) const;
+
+        // Mutable local transform -- the decoupling point. Asserts validity.
+        Transform&amp; transform(Entity e);
+        const Transform&amp; transform(Entity e) const;
+
+        // nullopt detaches; a cycle-forming or invalid parent is rejected (logged, no-op).
+        void setParent(Entity child, std::optional&lt;Entity&gt; parent);
+        std::optional&lt;Entity&gt; parent(Entity e) const;
+
+        void setModel(Entity e, std::optional&lt;ModelId&gt; model);
+        std::optional&lt;ModelId&gt; model(Entity e) const;
+
+        // Once per frame, after transform edits, before reading worldMatrix().
+        void updateWorldMatrices();
+        // As of the last updateWorldMatrices().
+        const Eigen::Matrix4f&amp; worldMatrix(Entity e) const;
+
+        // fn(Entity, ModelId, const Eigen::Matrix4f&amp; world) for every live entity with a model.
+        template &lt;typename Fn&gt;
+        void forEachModel(Fn&amp;&amp; fn) const {
+            for (u32 i = 0; i &lt; m_slots.size(); i++) {
+                const Slot&amp; s = m_slots[i];
+                if (s.alive &amp;&amp; s.model) {
+                    fn(Entity{i, s.generation}, *s.model, s.world);
+                }
+            }
+        }
+
+        // fn(Entity) for every live entity, in slot order.
+        template &lt;typename Fn&gt;
+        void forEach(Fn&amp;&amp; fn) const {
+            for (u32 i = 0; i &lt; m_slots.size(); i++) {
+                if (m_slots[i].alive) {
+                    fn(Entity{i, m_slots[i].generation});
+                }
+            }
+        }
+
+        u32 aliveCount() const { return m_alive; }
+};</code></pre>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li><strong>Generational handles.</strong> <code>Entity</code> is <code>{index, generation}</code>. <code>destroy()</code> bumps the slot's generation and frees the index for reuse, so an old handle to a reused slot fails <code>valid()</code> instead of silently aliasing the new entity.</li>
+  <li><strong>TRS, not a matrix.</strong> <code>Transform</code> stores position, quaternion rotation, and scale, because physics and editors change those components. <code>compose()</code> builds <code>T * R * S</code> and normalizes the quaternion, so accumulated float drift in an edited rotation can't introduce shear.</li>
+  <li><strong>Hierarchy resolution is memoized by a frame stamp.</strong> <code>updateWorldMatrices()</code> bumps a counter; each slot resolves its parent first (recursively) and records the stamp, so every matrix is computed exactly once per update regardless of slot order. Recursion depth equals hierarchy depth.</li>
+  <li><strong><code>setParent()</code> rejects cycles</strong> by walking up from the proposed parent: if it reaches the child, the call logs and does nothing. It keeps the child's <em>local</em> transform, so the child's world placement jumps to follow the new parent.</li>
+  <li><strong><code>destroy()</code> takes the whole subtree.</strong> Children are found by an O(n) scan per destroyed entity — no child list is stored yet. Fine at current scales; add a child list if entity counts grow large.</li>
+  <li><strong><code>worldMatrix()</code> is only as fresh as the last <code>updateWorldMatrices()</code>.</strong> <code>RenderSystem::submit()</code> calls it for you; anything reading matrices before that in the same frame sees last frame's values.</li>
+  <li>Not thread-safe. Use from the frame-callback thread. A physics <code>app::Worker</code> would need to hand results back (queue or double buffer) rather than write <code>transform()</code> concurrently.</li>
+</ul>
+
+<footer>Source: <code>src/world/world.hpp</code>, <code>src/world/world.cpp</code>, <code>src/world/transform.hpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

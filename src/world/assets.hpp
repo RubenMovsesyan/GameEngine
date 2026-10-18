@@ -12,8 +12,7 @@ struct ModelId {
     bool operator==(const ModelId&) const = default;
 };
 
-// Owns loaded model assets. Entities reference them by ModelId, so one asset backs any
-// number of entities. Holds sokol handles -- destroy before sg_shutdown().
+// Shared model assets referenced by ModelId. Holds sokol handles: destroy before sg_shutdown().
 class Assets {
     public:
         ModelId add(scene::Model model);

@@ -106,8 +106,7 @@ const Eigen::Matrix4f& World::resolve(u32 index) {
     if (s.stamp == m_stamp) {
         return s.world;
     }
-    // Recursion depth = hierarchy depth. A parent destroyed out from under a child can't
-    // happen (destroy() takes the subtree), but treat a stale link as a root anyway.
+    // Stale parent link treated as root (destroy() removes subtrees, so shouldn't happen).
     if (s.parent && valid(*s.parent)) {
         s.world = resolve(s.parent->index) * compose(s.local);
     } else {

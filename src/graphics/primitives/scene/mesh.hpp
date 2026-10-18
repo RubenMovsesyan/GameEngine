@@ -62,9 +62,7 @@ class StandardMesh {
 
 static_assert(Mesh<StandardMesh>);
 
-// A StandardMesh's geometry drawn N times, with per-instance data streamed in each frame.
-// Holds no transforms of its own: the caller (e.g. world::RenderSystem) rebuilds the
-// instance list from wherever the transforms live and hands it to update().
+// A StandardMesh's geometry drawn N times; instance data rewritten every frame via update().
 class InstanceBatch {
     public:
         // Shares the source's vertex/index buffers -- no re-upload. Starts with zero instances.
@@ -76,9 +74,7 @@ class InstanceBatch {
         u32 instanceCount() const { return m_count; }
         sg_buffer instanceBuffer() const { return m_instance_buffer ? *m_instance_buffer : sg_buffer{}; }
 
-        // Writes `instances` into the instance buffer (sokol write-transient: the data lives
-        // for this frame only), growing it (x2) when too small. Call every frame the batch is
-        // drawn, before it is bound -- binding an unwritten transient buffer is a sokol error.
+        // Write-transient: call every frame the batch is drawn, before it is bound.
         void update(std::span<const InstanceData> instances);
 
     private:

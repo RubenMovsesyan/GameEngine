@@ -16,7 +16,8 @@ src/graphics/  the graphics engine -- the Renderer concept + Presenter at the ro
   primitives/scene/  pipeline-agnostic scene types (Mesh, Material, Texture, Camera, Frustum, Skybox, Light, PointInstance)
   primitives/pass/   GPU-pass building blocks (RenderTarget, FullscreenPass, Tonemap/Fxaa, DebugDraw, shadow cascades, LightManager)
   renderers/         whole rendering strategies (DeferredRenderer, PointRenderer)
-src/scene/  glTF loading and the scene/model tree
+src/scene/  glTF loading; Model is a pure asset (meshes + glTF-local transforms, no placement)
+src/world/  host-owned entities (Transform, parent, model ref) + RenderSystem (auto-batched instanced draws)
 src/app/    window, input, frame loop (sokol_app)
 src/utils/  small shared helpers
 sandbox/    test executables

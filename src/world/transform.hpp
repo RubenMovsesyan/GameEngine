@@ -7,9 +7,7 @@
 
 namespace world {
 
-// Local placement of an entity, relative to its parent (or the world origin for a root).
-// Stored as translation / rotation / scale rather than a matrix: physics and UI edit these
-// components directly; compose() builds the matrix when it's needed.
+// Local placement, relative to the parent (or world origin for a root).
 struct Transform {
     Eigen::Vector3f position = Eigen::Vector3f::Zero();
     Eigen::Quaternionf rotation = Eigen::Quaternionf::Identity();

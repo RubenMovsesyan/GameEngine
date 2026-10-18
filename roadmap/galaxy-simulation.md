@@ -13,9 +13,10 @@ no lighting pass, no shadows — every element emits, nothing is lit.
 concept, blits through `Presenter`. Still to do, in rough order:
 - **bloom** in shared post (core), toggleable — both this and the deferred renderer want
   it. Without it a star is a clamped 1–2 px dot.
-- **streaming instance buffer** — `PointRenderer::submit()` recreates the buffer every
-  frame today. Needs `sg_update_buffer` on a fixed-capacity buffer (or a point-cloud
-  primitive that owns one).
+- **streaming instance buffer** — GPU-sim path solved (`gpu::SharedInstanceBuffer`), mesh
+  path solved (`InstanceBatch`, write-transient, grows x2). Still open: the CPU
+  `PointRenderer::submit()` path recreates its buffer every frame — port it to the
+  `InstanceBatch` pattern.
 - exposure recalibration / auto-exposure for a near-black frame.
 - blackbody colour ramp (temperature → RGB, pure math).
 - optional depth test against other geometry (billboards already write no depth); coarse
@@ -31,8 +32,8 @@ concept, blits through `Presenter`. Still to do, in rough order:
 - Additive blending `ONE`/`ONE`, order-independent, no sort, no depth buffer. *(done —
   `PointRenderer` is the first pipeline in the engine to set blend state.)*
 - Streaming: `sg_update_buffer` once per frame on a fixed-capacity buffer, not
-  destroy+recreate. `PointRenderer::submit()` still does destroy+recreate, same as
-  `InstancedMesh::uploadIfDirty` — fine for a proof, unusable for a live sim.
+  destroy+recreate. `PointRenderer::submit()` still does destroy+recreate (the mesh path's
+  old `InstancedMesh::uploadIfDirty` did too, now replaced by `InstanceBatch`).
 
 ## 1 — Galaxy simulator (main)
 

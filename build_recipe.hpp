@@ -8,6 +8,16 @@
 namespace gameengine {
 struct GameEngine {
         static constexpr std::string_view id = "gameengine";
+
+        // Backend per platform: Metal on macOS, Vulkan on Linux. src/gpu/sokol.cpp turns the
+        // GAMEENGINE_METAL define into SOKOL_METAL (Vulkan otherwise); Vulkan-only engine code
+        // (the CUDA interop layer, BufferReadback) is left out of the Metal build entirely.
+#if defined(__APPLE__)
+        static constexpr bool metal = true;
+#else
+        static constexpr bool metal = false;
+#endif
+
         struct Options {
                 std::optional<buildcpp::cuda::Toolkit> cuda;
         };
@@ -32,8 +42,24 @@ struct GameEngine {
             engine.addInclude(Include<Direct>(component.source("src")));
             engine.addInclude(Include<Direct>(component.buildDir() / "shaders"));
 
-            engine.addLink(Link<Dependency>("vulkan"));
             engine.addLink(Link<Dependency>("pthread"));
+
+#if defined(__APPLE__)
+            engine.addCompileFlag("-DGAMEENGINE_METAL");
+            // Only sokol_metal.mm is Objective-C++; clang ignores ARC for the C++ TUs.
+            engine.addCompileFlag("-fobjc-arc");
+            engine.addLink(Link<Framework>("Metal"));
+            engine.addLink(Link<Framework>("MetalKit"));
+            engine.addLink(Link<Framework>("QuartzCore"));
+            engine.addLink(Link<Framework>("Cocoa"));
+#if defined(__aarch64__)
+            const std::string shdc_platform = "osx_arm64";
+#else
+            const std::string shdc_platform = "osx";
+#endif
+            const std::string shader_lang = "metal_macos";
+#else
+            engine.addLink(Link<Dependency>("vulkan"));
 
             // sokol_app on Linux: X11 windowing plus dlopen for the Vulkan loader.
             engine.addLink(Link<Dependency>("X11"));
@@ -41,8 +67,11 @@ struct GameEngine {
             engine.addLink(Link<Dependency>("Xcursor"));
             engine.addLink(Link<Dependency>("dl"));
             engine.addLink(Link<Dependency>("m"));
+            const std::string shdc_platform = "linux";
+            const std::string shader_lang = "spirv_vk";
+#endif
 
-            if (options.cuda) {
+            if (!metal && options.cuda) {
                 engine.addCompileFlag("-DGAMEENGINE_CUDA");
                 options.cuda->configureDriver(engine);
             }
@@ -57,17 +86,11 @@ struct GameEngine {
 
             Task* shader_task = nullptr;
             if (shader_stale) {
-                shader_task = &engine.addTask(Output(Command({component.source("external/sokol-tools-bin/bin/linux/sokol-shdc").string(), "-i", shader_source, "-o", shader_header, "-l", "spirv_vk", "-f", "sokol"})));
+                shader_task = &engine.addTask(Output(Command({component.source("external/sokol-tools-bin/bin/" + shdc_platform + "/sokol-shdc").string(), "-i", shader_source, "-o", shader_header, "-l", shader_lang, "-f", "sokol"})));
             }
 
-            const std::vector<std::string> engine_sources = {
-                "src/gpu/sokol.cpp",
+            std::vector<std::string> engine_sources = {
                 "src/gpu/handle.cpp",
-                "src/gpu/external_buffer.cpp",
-                "src/gpu/cross_semaphore.cpp",
-                "src/gpu/cuda_interop.cpp", // fully #ifdef GAMEENGINE_CUDA -- compiles to nothing without it
-                "src/gpu/shared_instance_buffer.cpp",
-                "src/gpu/buffer_readback.cpp",
 
                 "external/imgui/imgui.cpp",
                 "external/imgui/imgui_draw.cpp",
@@ -93,7 +116,6 @@ struct GameEngine {
                 "src/graphics/renderers/clear_renderer.cpp",
 
                 "src/graphics/presenter.cpp",
-                "src/graphics/recorder.cpp",
 
                 "src/scene/model.cpp",
 
@@ -109,6 +131,21 @@ struct GameEngine {
 
                 "src/utils/video_encoder.cpp",
             };
+            if (metal) {
+                engine_sources.push_back("src/gpu/sokol_metal.mm"); // sokol.cpp, compiled as Objective-C++
+            } else {
+                // Vulkan-only: the interop layer and BufferReadback (and so the Recorder) reach into
+                // Vulkan directly. Metal versions are roadmap/metal-backend.md work.
+                engine_sources.insert(engine_sources.end(), {
+                    "src/gpu/sokol.cpp",
+                    "src/gpu/external_buffer.cpp",
+                    "src/gpu/cross_semaphore.cpp",
+                    "src/gpu/cuda_interop.cpp", // fully #ifdef GAMEENGINE_CUDA -- compiles to nothing without it
+                    "src/gpu/shared_instance_buffer.cpp",
+                    "src/gpu/buffer_readback.cpp",
+                    "src/graphics/recorder.cpp",
+                });
+            }
 
             std::vector<std::reference_wrapper<Task>> engine_objects;
             for (const auto& source : engine_sources) {

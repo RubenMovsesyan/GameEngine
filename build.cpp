@@ -13,8 +13,9 @@ int main(int argc, char** argv) {
 	initLog(4096);
 	Build build(BUILD_DIR, "clang++", argc, argv);
 
-    // Interop is optional; sandbox kernels still use nvcc.
-    const auto toolkit = buildcpp::cuda::find();
+    // Interop is optional; sandbox kernels still use nvcc. The Metal build has no CUDA path.
+    const bool metal = gameengine::GameEngine::metal;
+    const auto toolkit = metal ? std::nullopt : buildcpp::cuda::find();
     const bool cuda = toolkit.has_value();
     const std::string cuda_dir = toolkit ? toolkit->root.string() : "";
     auto engine_build = build.component<gameengine::GameEngine>({.root = ".", .options = {.cuda = toolkit}});
@@ -52,8 +53,10 @@ int main(int argc, char** argv) {
 	std::vector<std::string> sandbox_mains = {
 	    "sandbox/model_test/model_test.cpp",
 	    "sandbox/point_test/point_test.cpp",
-	    "sandbox/recorder_test/recorder_test.cpp",
 	};
+	if (!metal) {
+	    sandbox_mains.push_back("sandbox/recorder_test/recorder_test.cpp");
+	}
 	if (cuda) {
 	    sandbox_mains.push_back("sandbox/cuda_points_test/cuda_points_test.cpp");
 	    sandbox_mains.push_back("sandbox/galaxy_sim/galaxy_sim.cpp");

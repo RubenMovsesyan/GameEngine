@@ -20,6 +20,8 @@
 
   <h4>graphics</h4>
   <a href="camera.html">Camera</a>
+  <a href="camera2d.html">Camera2D</a>
+  <a href="draw_list.html">DrawList</a>
   <a href="frustum.html">Frustum</a>
   <a href="light.html">Light</a>
   <a href="light_manager.html">LightManager</a>
@@ -27,6 +29,7 @@
   <a class="here" href="mesh.html">Mesh</a>
   <a href="post_process_chain.html">PostProcessChain</a>
   <a href="renderer.html">Renderer</a>
+  <a href="vector_renderer.html">VectorRenderer</a>
   <a href="skybox.html">Skybox</a>
   <a href="surface.html">Surface</a>
   <a href="texture.html">Texture</a>
@@ -162,6 +165,8 @@ class InstancedMesh {
     scratch (no partial updates) and clears the flag. <code>mutableInstance()</code> marks dirty
     <em>unconditionally</em> on every call, same reasoning as
     <a href="camera.html">Camera</a>'s <code>mutablePosition()</code>: the class can't know
+    <a href="camera2d.html">Camera2D</a>
+    <a href="draw_list.html">DrawList</a>
     whether the caller actually wrote a different value through the returned pointer.
   </li>
   <li>
@@ -172,7 +177,8 @@ class InstancedMesh {
     <code>transpose(inverse(mat3(model)))</code>, padded to a full <code>mat4</code> so it
     drops into a push constant or vertex attribute without std140/std430 column-padding
     surprises — only the <code>3&times;3</code> block is ever read. The non-instanced
-    <a href="renderer.html">Renderer</a> path computes it per draw from the model matrix
+    <a href="renderer.html">Renderer</a>
+    <a href="vector_renderer.html">VectorRenderer</a> path computes it per draw from the model matrix
     and ships it in the G-buffer push constant; see
     <a href="../assets/gltf.html">loadGltf</a> for the matching fix on light
     directions.
@@ -199,7 +205,8 @@ class InstancedMesh {
     stay in sync), but the <em>first</em> upload — right after populating instances, before the
     render loop's first <code>beginFrame()</code> — has to happen explicitly by the caller, same
     as <code>LightManager::build()</code>. See
-    <a href="renderer.html">Renderer</a>'s notes on the instanced pipeline for the full story.
+    <a href="renderer.html">Renderer</a>
+    <a href="vector_renderer.html">VectorRenderer</a>'s notes on the instanced pipeline for the full story.
   </li>
 </ul>
 

@@ -14,9 +14,11 @@ roadmap/    scratch backlog of planned work, pre project-management-system
 src/gpu/    the sokol_gfx context, resource handles, the native-handle seam, CUDA interop,
             and BufferReadback (GPU -> CPU copies of storage buffers, Vulkan)
 src/graphics/  the graphics engine -- the Renderer concept, Presenter and Recorder at the root, then:
-  primitives/scene/  pipeline-agnostic scene types (Mesh, Material, Texture, Camera, Frustum, Skybox, Light, PointInstance)
+  primitives/scene/  pipeline-agnostic scene types (Mesh, Material, Texture, Camera, Frustum, Skybox, Light, PointInstance,
+                     and the 2D ones: Camera2D, DrawList)
   primitives/pass/   GPU-pass building blocks (RenderTarget, FullscreenPass, Tonemap/Fxaa, DebugDraw, shadow cascades, LightManager)
-  renderers/         whole rendering strategies (DeferredRenderer, PointRenderer, ClearRenderer)
+  renderers/         whole rendering strategies (DeferredRenderer, PointRenderer, ClearRenderer, VectorRenderer)
+  renderers/vector/  VectorRenderer's per-shape batches (the ShapeBatch concept, RectBatch, EllipseBatch, PathBatch)
 src/scene/  Model (meshes + local transforms + materials)
 src/assets/ AssetLibrary (load once, share by path) + built-in loaders in loaders/ (glTF, image)
 src/app/    Application<State> (owns the State + frame loop) over Context (window, input, workers)
@@ -34,7 +36,8 @@ subclass, no singleton, no `shared_ptr` graph beyond the resource handles themse
   image) is a renderer. `graphics::renderers::DeferredRenderer` (meshes),
   `graphics::renderers::PointRenderer` (emissive points, wiring only so far) and
   `graphics::renderers::ClearRenderer` (one clear pass, for bring-up; the template for a
-  new renderer) are the built-in ones. `graphics::Presenter` (at the `graphics/` root, alongside the concept)
+  new renderer) and `graphics::renderers::VectorRenderer` (2D shapes from a `DrawList`,
+  wiring only so far) are the built-in ones. `graphics::Presenter` (at the `graphics/` root, alongside the concept)
   takes a renderer's output and blits it to the swapchain, and is the only thing that
   touches the swapchain or calls `sg_commit()`. Shared building blocks live under
   `graphics::primitives::` — `scene::` for pipeline-agnostic scene types, `pass::` for
@@ -84,6 +87,7 @@ clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
 ./build                                 # every time after
 ./run --model <path>.glb                # build, then launch the model sandbox
 ./run point_test                        # the emissive-point sandbox (./run <name> picks it)
+./run vector_test                       # the 2D VectorRenderer sandbox
 ```
 
 `./build` rebuilds itself when `build.cpp` or `buildcpp/build.hpp` changes, and writes
@@ -121,6 +125,12 @@ Resources sharing a name across programs must share a binding. Use the generated
   `graphics::Renderer` concept): G-buffer → lighting → sky → tonemap → FXAA, with a
   directional cascaded shadow-map pass ahead of the G-buffer. Its output is an LDR
   target that `graphics::Presenter` blits to the swapchain.
+- 2D vector graphics (`graphics::renderers::VectorRenderer`): an ordered
+  `primitives::scene::DrawList` through a `Camera2D`. Each `Shape` alternative is drawn by
+  one `vector::ShapeBatch` listed in `VectorRenderer::Batches` (compile-time, no virtuals);
+  consecutive items of one kind form a run, and runs replay in list order to keep painter's
+  order. Wiring only: the batches draw nothing yet. See `docs/graphics/vector_renderer.html`
+  and `roadmap/vector-renderer.md`.
 - Emissive points (`graphics::renderers::PointRenderer`, the second implementation):
   instanced view-space billboards, additively blended into HDR, then tonemapped. No
   lighting. Wiring only so far — the galaxy simulator's first dependency; see

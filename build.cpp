@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
 	    "src/graphics/primitives/scene/mesh.cpp",
 	    "src/graphics/primitives/scene/texture.cpp",
 	    "src/graphics/primitives/scene/material.cpp",
+	    "src/graphics/primitives/scene/camera2d.cpp",
 
 	    "src/graphics/primitives/pass/shadow.cpp",
 	    "src/graphics/primitives/pass/light_manager.cpp",
@@ -138,6 +139,10 @@ int main(int argc, char** argv) {
 	    "src/graphics/renderers/deferred_renderer.cpp",
 	    "src/graphics/renderers/point_renderer.cpp",
 	    "src/graphics/renderers/clear_renderer.cpp",
+	    "src/graphics/renderers/vector_renderer.cpp",
+	    "src/graphics/renderers/vector/rect_batch.cpp",
+	    "src/graphics/renderers/vector/ellipse_batch.cpp",
+	    "src/graphics/renderers/vector/path_batch.cpp",
 
 	    "src/graphics/presenter.cpp",
 	    "src/graphics/recorder.cpp",
@@ -165,6 +170,7 @@ int main(int argc, char** argv) {
 	    "sandbox/model_test/model_test.cpp",
 	    "sandbox/point_test/point_test.cpp",
 	    "sandbox/recorder_test/recorder_test.cpp",
+	    "sandbox/vector_test/vector_test.cpp",
 	};
 	if (cuda) {
 	    sandbox_mains.push_back("sandbox/cuda_points_test/cuda_points_test.cpp");

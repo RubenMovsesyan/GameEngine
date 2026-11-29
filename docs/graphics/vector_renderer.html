@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>graphics::renderers::VectorRenderer — GameEngine</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+
+  <h4>graphics</h4>
+  <a href="camera.html">Camera</a>
+  <a href="camera2d.html">Camera2D</a>
+  <a href="draw_list.html">DrawList</a>
+  <a href="debug_draw.html">DebugDraw</a>
+  <a href="frustum.html">Frustum</a>
+  <a href="fullscreen_pass.html">FullscreenPass</a>
+  <a href="light.html">Light</a>
+  <a href="light_manager.html">LightManager</a>
+  <a href="material.html">Material</a>
+  <a href="mesh.html">Mesh</a>
+  <a href="clear_renderer.html">ClearRenderer</a>
+  <a class="here" href="vector_renderer.html">VectorRenderer</a>
+  <a href="point_renderer.html">PointRenderer</a>
+  <a href="post.html">post (Tonemap/Fxaa)</a>
+  <a href="presenter.html">Presenter</a>
+  <a href="recorder.html">Recorder</a>
+  <a href="render_target.html">RenderTarget</a>
+  <a href="renderer.html">Renderer (concept)</a>
+  <a href="skybox.html">Skybox</a>
+  <a href="texture.html">Texture</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">loadGltf</a>
+  <a href="../assets/image.html">loadTexture</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+</nav>
+
+<main>
+
+<h1><code>graphics::renderers::VectorRenderer</code></h1>
+<p class="lede">The 2D <a href="renderer.html">Renderer</a>: an ordered <a href="draw_list.html">DrawList</a> of shapes seen through a <a href="camera2d.html">Camera2D</a>, drawn by one compile-time batch per shape kind. <strong>Wiring only</strong> &mdash; the batches collect instances but draw nothing yet, so the output is the background clear.</p>
+
+<h2>Role</h2>
+<p>
+  The engine&rsquo;s other renderers are 3D. This one is for flat vector graphics &mdash; the
+  Animations project&rsquo;s timeline evaluates its document into a <code>DrawList</code> each
+  frame and hands it here. Like every renderer it owns its target and returns a view from
+  <code>render()</code>; the <a href="presenter.html">Presenter</a> or
+  <a href="recorder.html">Recorder</a> shows it unchanged.
+</p>
+
+<h2>Public API</h2>
+<pre><code>using Batches = std::tuple&lt;vector::RectBatch, vector::EllipseBatch, vector::PathBatch&gt;;
+
+void beginFrame(const primitives::scene::Camera2D&amp; camera);
+void submit(const primitives::scene::DrawList&amp; list);
+sg_view render(int width, int height);</code></pre>
+
+<h2>The batch plugin seam</h2>
+<p>
+  Each shape kind is drawn by a type satisfying <code>vector::ShapeBatch</code>
+  (<code>renderers/vector/shape_batch.hpp</code>) &mdash; no base class, no virtuals, the same
+  pattern as the <code>Renderer</code> concept one level up:
+</p>
+<pre><code>template &lt;typename B&gt;
+concept ShapeBatch = requires(B&amp; batch, const typename B::Shape&amp; shape, const primitives::scene::DrawItem&amp; item, u32 first, u32 count, const BatchFrame&amp; frame) {
+    typename B::Shape;
+    { batch.clear() } -&gt; std::same_as&lt;void&gt;;
+    { batch.add(shape, item) } -&gt; std::same_as&lt;u32&gt;;
+    { batch.upload() } -&gt; std::same_as&lt;void&gt;;
+    { batch.draw(first, count, frame) } -&gt; std::same_as&lt;void&gt;;
+};</code></pre>
+<p>Per frame:</p>
+<ol>
+  <li><code>submit()</code> clears every batch, then walks the list in order. <code>std::visit</code> on each item&rsquo;s <code>Shape</code> finds the batch whose <code>Shape</code> matches (resolved at compile time by <code>batchIndexFor&lt;S&gt;()</code>) and calls <code>add()</code>. Consecutive items in the same batch merge into one <em>run</em> <code>{batch, first, count}</code>.</li>
+  <li>Every batch <code>upload()</code>s its instances once.</li>
+  <li><code>render()</code> opens one pass that clears to <code>DrawList::background</code>, then replays the runs in order, calling <code>draw(first, count)</code> on each run&rsquo;s batch.</li>
+</ol>
+<p>
+  Batching by kind would break painter&rsquo;s order (every rect, then every ellipse&hellip;); the
+  runs keep it. A list that alternates kinds costs one draw call per run, so the eventual
+  optimisation is fewer kinds, not a different seam &mdash; e.g. one SDF batch drawing both rects
+  and ellipses.
+</p>
+
+<h2>Adding a shape kind</h2>
+<ol>
+  <li>Add the shape struct to <code>primitives/scene/draw_list.hpp</code> and to the <code>Shape</code> variant.</li>
+  <li>Write <code>renderers/vector/&lt;name&gt;_batch.{hpp,cpp}</code> with <code>using Shape = ...</code> and the four methods; <code>static_assert(ShapeBatch&lt;...&gt;)</code>.</li>
+  <li>Add it to <code>VectorRenderer::Batches</code> and its <code>.cpp</code> to <code>engine_sources</code>.</li>
+</ol>
+<p>Forgetting step 3 is a compile error: <code>batchIndexFor</code> fails its <code>static_assert</code> for the unhandled alternative.</p>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li>Output is an RGBA8 LDR target; there is no HDR or tonemap stage. Colours in the <code>DrawList</code> are written as given.</li>
+  <li><code>RectBatch</code> and <code>EllipseBatch</code> are meant to be one instanced quad per shape with analytic (SDF) coverage in the fragment shader; <code>PathBatch</code> tessellates on the CPU, so its &ldquo;instance&rdquo; is a vertex range. None of the shaders exist yet.</li>
+  <li><code>sandbox/vector_test</code> submits one of each shape; it shows only the background until the batches draw.</li>
+</ul>
+
+<h2>Depends on / depended on by</h2>
+<p>
+  Depends on <a href="render_target.html">RenderTarget</a>, <a href="camera2d.html">Camera2D</a>
+  and <a href="draw_list.html">DrawList</a>. Used by the Animations project and
+  <code>sandbox/vector_test</code>.
+</p>
+
+<footer>Source: <code>src/graphics/renderers/vector_renderer.hpp</code>, <code>src/graphics/renderers/vector_renderer.cpp</code>, <code>src/graphics/renderers/vector/</code></footer>
+
+</main>
+</div>
+</body>
+</html>

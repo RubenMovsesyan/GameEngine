@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>graphics::primitives::scene::DrawList — GameEngine</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+
+  <h4>graphics</h4>
+  <a href="camera.html">Camera</a>
+  <a href="camera2d.html">Camera2D</a>
+  <a class="here" href="draw_list.html">DrawList</a>
+  <a href="debug_draw.html">DebugDraw</a>
+  <a href="frustum.html">Frustum</a>
+  <a href="fullscreen_pass.html">FullscreenPass</a>
+  <a href="light.html">Light</a>
+  <a href="light_manager.html">LightManager</a>
+  <a href="material.html">Material</a>
+  <a href="mesh.html">Mesh</a>
+  <a href="clear_renderer.html">ClearRenderer</a>
+  <a href="vector_renderer.html">VectorRenderer</a>
+  <a href="point_renderer.html">PointRenderer</a>
+  <a href="post.html">post (Tonemap/Fxaa)</a>
+  <a href="presenter.html">Presenter</a>
+  <a href="recorder.html">Recorder</a>
+  <a href="render_target.html">RenderTarget</a>
+  <a href="renderer.html">Renderer (concept)</a>
+  <a href="skybox.html">Skybox</a>
+  <a href="texture.html">Texture</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">loadGltf</a>
+  <a href="../assets/image.html">loadTexture</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+</nav>
+
+<main>
+
+<h1><code>graphics::primitives::scene::DrawList</code></h1>
+<p class="lede">The input to <a href="vector_renderer.html">VectorRenderer</a>: a flat, ordered list of 2D shapes with transforms and paint.</p>
+
+<h2>Role</h2>
+<p>The contract between whatever owns a 2D scene and the renderer. It is plain data, rebuilt every frame (the Animations project evaluates its document at the playhead into one), with no GPU ownership. Items draw in list order &mdash; later items cover earlier ones.</p>
+
+<h2>Public API</h2>
+<pre><code>using Color = Eigen::Vector4f; // linear RGBA, straight alpha
+
+struct Stroke  { Color color; f32 width; };
+struct Paint   { std::optional&lt;Color&gt; fill; std::optional&lt;Stroke&gt; stroke; };
+
+struct Rect    { Eigen::Vector2f size; f32 corner_radius; };
+struct Ellipse { Eigen::Vector2f radii; };
+struct Path    { std::vector&lt;Eigen::Vector2f&gt; points; bool closed; };
+using Shape = std::variant&lt;Rect, Ellipse, Path&gt;;
+
+struct DrawItem {
+    Shape shape;
+    Eigen::Affine2f transform; // local -&gt; world
+    Paint paint;
+    f32 opacity;
+};
+
+struct DrawList {
+    Color background;
+    std::vector&lt;DrawItem&gt; items;
+    void clear();
+};</code></pre>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li>Shapes are defined in local space centred on the origin; position, rotation and scale all live in <code>transform</code>.</li>
+  <li>Stroke width is in world units, so it scales with the transform and the camera. A screen-space (hairline) option would be a flag on <code>Stroke</code>.</li>
+  <li>Adding an alternative to <code>Shape</code> needs a matching batch &mdash; see <a href="vector_renderer.html#">VectorRenderer &rarr; Adding a shape kind</a>.</li>
+</ul>
+
+<h2>Depends on / depended on by</h2>
+<p>Eigen only. Consumed by <a href="vector_renderer.html">VectorRenderer</a> and its batches.</p>
+
+<footer>Source: <code>src/graphics/primitives/scene/draw_list.hpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

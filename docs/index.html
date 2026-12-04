@@ -43,6 +43,7 @@
   <h4>gpu</h4>
   <a href="gpu/interop.html">CUDA interop</a>
   <a href="gpu/buffer_readback.html">BufferReadback</a>
+  <a href="gpu/resource_allocator.html">ResourceAllocator</a>
 
   <h4>scene</h4>
   <a href="scene/model.html">Model</a>
@@ -80,7 +81,7 @@
 
 <div class="box">
   <div class="name">gpu/</div>
-  <div class="desc">Device primitives only: instance, physical/logical device, swapchain, buffer/texture loans via NVRHI. Never includes GLFW, never knows a window exists.</div>
+  <div class="desc">A thin ownership layer over sokol_gfx: shared resource handles, the native-handle seam, CUDA interop (<a href="gpu/interop.html">external buffers, cross-API semaphores</a>), <a href="gpu/buffer_readback.html"><code>BufferReadback</code></a> and <a href="gpu/resource_allocator.html"><code>ResourceAllocator</code></a> (VMA-sub-allocated memory for immutable buffers and images). Never knows a window exists.</div>
 </div>
 <div class="box">
   <div class="name">graphics/</div>

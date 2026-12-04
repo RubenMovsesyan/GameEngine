@@ -4,6 +4,10 @@
 #include <app/input_state.hpp>
 #include <app/worker.hpp>
 
+#if !defined(GAMEENGINE_METAL)
+#include <gpu/resource_allocator.hpp>
+#endif
+
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -135,6 +139,11 @@ class Context {
         Callback m_cleanup;
         InputState m_input;
         std::optional<DebugUI> m_debug_ui;
+#if !defined(GAMEENGINE_METAL)
+        // Sub-allocated memory for immutable buffers/images; made after sg_setup(), destroyed
+        // after sg_shutdown() (which runs its last deferred releases). GAMEENGINE_VMA=0: off.
+        std::optional<gpu::ResourceAllocator> m_resource_allocator;
+#endif
 
         std::vector<std::unique_ptr<WorkerBase>> m_workers;
         std::atomic<bool> m_workers_should_stop{false};

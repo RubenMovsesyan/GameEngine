@@ -78,6 +78,7 @@ struct GameEngine {
             const std::string shader_lang = "metal_macos";
 #else
             engine.addLink(Link<Dependency>("vulkan"));
+            engine.addInclude(Include<Direct>(component.source("external/VulkanMemoryAllocator/include"))); // gpu::ResourceAllocator
 
             // sokol_app on Linux: X11 windowing plus dlopen for the Vulkan loader.
             engine.addLink(Link<Dependency>("X11"));
@@ -157,6 +158,7 @@ struct GameEngine {
                 // Vulkan directly. Metal versions are roadmap/metal-backend.md work.
                 engine_sources.insert(engine_sources.end(), {
                     "src/gpu/sokol.cpp",
+                    "src/gpu/resource_allocator.cpp", // VMA: sub-allocated memory for immutable buffers/images
                     "src/gpu/external_buffer.cpp",
                     "src/gpu/cross_semaphore.cpp",
                     "src/gpu/cuda_interop.cpp", // fully #ifdef GAMEENGINE_CUDA -- compiles to nothing without it

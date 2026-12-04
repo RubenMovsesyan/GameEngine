@@ -92,6 +92,11 @@ void Context::initCallback(void* user_data) {
     // stalling the GPU (sokol fork); what doesn't fit takes sokol's blocking path.
     desc.vulkan.transient_staging_buffer_size = app.m_config.gpu.upload_staging_mb << 20;
     sg_setup(&desc);
+#if !defined(GAMEENGINE_METAL)
+    if (envFlag("GAMEENGINE_VMA", true)) {
+        app.m_resource_allocator.emplace();
+    }
+#endif
 
     // Needs sg_setup() to already be up; constructed here rather than in the Context ctor
     // so debugUI() is valid by the time the State's constructor runs.
@@ -168,6 +173,9 @@ void Context::cleanupCallback(void* user_data) {
     }
     app.m_debug_ui.reset();
     sg_shutdown();
+#if !defined(GAMEENGINE_METAL)
+    app.m_resource_allocator.reset(); // after sg_shutdown(): it ran the last deferred releases
+#endif
 }
 
 void Context::runLoop(Callback init, Callback frame, Callback cleanup) {

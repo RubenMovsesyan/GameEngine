@@ -1,5 +1,9 @@
 #include <gpu/handle.hpp>
 
+#if !defined(GAMEENGINE_METAL)
+#include <gpu/resource_allocator.hpp>
+#endif
+
 #include <rlog.h>
 
 namespace gpu {
@@ -35,10 +39,26 @@ Handle orFatal(Handle handle, const char* kind) {
 } // namespace
 
 BufferHandle tryMakeBuffer(const sg_buffer_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    // Immutable meshes and the like: sub-allocated memory (see ResourceAllocator).
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && ResourceAllocator::handles(desc)) {
+        if (BufferHandle buffer = allocator->tryMakeBuffer(desc)) {
+            return buffer;
+        }
+    }
+#endif
     return tryMakeResource<BufferHandle, sg_buffer, sg_buffer_desc, sg_make_buffer, sg_query_buffer_state, sg_destroy_buffer>(desc, "buffer");
 }
 
 ImageHandle tryMakeImage(const sg_image_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    // Textures: sub-allocated memory (see ResourceAllocator).
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && ResourceAllocator::handles(desc)) {
+        if (ImageHandle image = allocator->tryMakeImage(desc)) {
+            return image;
+        }
+    }
+#endif
     return tryMakeResource<ImageHandle, sg_image, sg_image_desc, sg_make_image, sg_query_image_state, sg_destroy_image>(desc, "image");
 }
 

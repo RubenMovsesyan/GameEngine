@@ -12,7 +12,8 @@ external/   third-party dependencies, one submodule per directory (see external/
 docs/       system overview + the stylesheet every module's docs share
 roadmap/    scratch backlog of planned work, pre project-management-system
 src/gpu/    the sokol_gfx context, resource handles, the native-handle seam, CUDA interop,
-            and BufferReadback (GPU -> CPU copies of storage buffers, Vulkan)
+            BufferReadback (GPU -> CPU copies of storage buffers, Vulkan) and ResourceAllocator
+            (VMA: sub-allocated memory for immutable buffers/images, Vulkan)
 src/graphics/  the graphics engine -- the Renderer concept, Presenter and Recorder at the root, then:
   primitives/scene/  pipeline-agnostic scene types (Mesh, Material, Texture, Camera, Frustum, Skybox, Light, PointInstance)
   primitives/pass/   GPU-pass building blocks (RenderTarget, FullscreenPass, Tonemap/Fxaa, DebugDraw, shadow cascades, LightManager)
@@ -114,7 +115,9 @@ GAMEENGINE_SANITIZE=thread ./build      # ThreadSanitizer, into .build-tsan/ (as
 
 Runtime switches (environment, any build): `GAMEENGINE_VK_VALIDATION=0/1` (the Vulkan
 validation layer; off by default because it made frames and uploads several times slower),
-`GAMEENGINE_VSYNC=0/1` (off for timing anything, or frames measure the display's refresh).
+`GAMEENGINE_VSYNC=0/1` (off for timing anything, or frames measure the display's refresh),
+`GAMEENGINE_VMA=0/1` (on by default; off gives every buffer/image sokol's own allocation again,
+for A/B timing or a misbehaving driver).
 
 `./build` rebuilds itself when `build.cpp` or `buildcpp/build.hpp` changes, and writes
 `compile_commands.json`. Artifacts land in `.build/`.
@@ -191,7 +194,11 @@ Resources sharing a name across programs must share a binding. Use the generated
   FD device extensions in `sokol_app.h`, an opt-in Vulkan validation layer
   (`sapp_desc.vulkan_validation`; upstream always loads it when asserts are on), and new
   immutable buffers/images uploading through the per-frame streaming staging buffer instead
-  of a submit + `vkQueueWaitIdle` per chunk and mip level (`_sg_vk_stream_init_*`). Every change is fenced with a `GameEngine fork` comment. Inside the
+  of a submit + `vkQueueWaitIdle` per chunk and mip level (`_sg_vk_stream_init_*`), and
+  Vulkan injection: `sg_image_desc.vk_image` / `sg_buffer_desc.vk_buffer` (with data, sokol
+  uploads it; without, it must already be filled and readable), `sg_vk_image_create_info` /
+  `sg_vk_buffer_create_info` (the create info sokol would use) and `sg_vk_defer_release` (run
+  a release on sokol's deferred-destruction queue) -- what `gpu::ResourceAllocator` builds on. Every change is fenced with a `GameEngine fork` comment. Inside the
   submodule, `origin` is the fork and `upstream` is `floooh/sokol`. **Pivot away the moment
   upstream sokol grows first-class external-memory support** — repoint `.gitmodules` at
   `floooh/sokol`, bump the pin, adapt `src/gpu/`.

@@ -1,6 +1,6 @@
 # GPU uploads off the frame thread
 
-*Draft, 2026-12-03. Step 0 (measurement) done; the rest not started.*
+*2026-12-03: steps 0, 1 and 3 done (measured, injection on our sokol branch, VMA). Next: 2 + 4.*
 
 Take uploads (and GPU frees) out of `AssetLibrary::update()`, so streaming a level costs the
 frame thread microseconds instead of its 2 ms upload budget.
@@ -86,20 +86,47 @@ library's own measured uploader time in `update()`.
   workers is what removes the big-texture `memcpy`. Both need the engine to create the Vulkan
   objects itself, so injection comes first and the allocator follows straight after.
 
+## Step 3: VMA on the frame thread (measured 2026-12-03)
+
+One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_compare.py`:
+
+| | 1,000 models, 256² | 200 models, 1024² |
+|---|---|---|
+| level load | 307 → 120 ms (−61%) | 371 → 329 ms (−11%) |
+| release frames, p99 | 2.05 → 0.89 ms | 2.49 → 1.34 ms |
+| present, p99 | 1.81 → 0.99 ms | 2.31 → 1.48 ms |
+| `update()`, p99 | 2.47 → 2.70 ms (same) | 4.19 → 4.43 ms (same) |
+| loading frames, median | 2.77 → 3.04 ms | 3.30 → 3.37 ms |
+| loading frames, p99 | 4.06 → 6.02 ms | 6.72 → 6.91 ms |
+
+- 3,006 resources in 10 blocks (528 MB reserved, 483 MB used) instead of 3,006 allocations.
+  Render output pixel-identical; validation with synchronization checks clean.
+- **Blocks are 64 MB, not VMA's default 256 MB.** A new block is one `vkAllocateMemory` at
+  ~10 µs per MB: 256 MB blocks cost 1.6–4.7 ms in the frame that needed one and made
+  `update()` p99 22–30% worse. At 64 MB it is ~0.9 ms (worst 2.4 ms).
+- **Loading frames are heavier.** The same 2 ms upload budget now buys about three times the
+  resources, so there is more copy work per frame, and a new block lands in a loading frame.
+  Loading takes a third as many frames, so its p99 is now the level's first frame, where the
+  1,000 requests are made, which was already the worst frame before. Excluding those frames,
+  loading-frame p99 is ~5 ms vs ~4 ms. Step 4 moves block creation and the copies off the frame
+  thread; until then, `upload_ms` trades loading speed for smoother loading frames.
+- The big-texture case barely moved on load time: its cost is the staging `memcpy` (step 0),
+  which only step 4 removes.
+
 ## Steps
 
 0. **Measure.** Done; see above.
-1. **Our sokol (`external/sokol`, branch `gameengine/vk-interop`), sokol_gfx.h:**
+1. **Done.** **Our sokol (`external/sokol`, branch `gameengine/vk-interop`), sokol_gfx.h:**
    `sg_image_desc.vk_image` + `sg_buffer_desc.vk_buffer` injection (the Vulkan backend has
    `// FIXME: injected images`; GL/Metal/D3D11/WebGPU already inject). An injected resource
    starts in its read access state (not `_SG_VK_ACCESS_NONE`, or the first barrier transitions
    from UNDEFINED and discards the pixels) and is never put on sokol's delete queue. Additive:
    ElectronCloud is unaffected. Could also be offered to upstream `floooh/sokol`, so we'd stop
    carrying it ourselves.
-2. **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
+2. **Not yet; moved next to step 4, its only user.** **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
    drivers) when present; report it through `sg_vk_query_device_info` along with the BAR
    memory type.
-3. **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/gpu/`
+3. **Done: `gpu::ResourceAllocator` (docs/gpu/resource_allocator.html).** **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/gpu/`
    creates asset images and buffers itself, from a sub-allocator (VMA, as a new `external/`
    submodule, or our own), and hands them to sokol by injection. Same thread as today, so
    there is no new threading risk. The step-0 numbers suggest this alone removes most of the

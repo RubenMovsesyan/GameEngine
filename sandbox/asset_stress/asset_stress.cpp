@@ -6,6 +6,9 @@
 #include <assets/asset_library.hpp>
 #include <assets/loaders/defaults.hpp>
 #include <graphics/presenter.hpp>
+#if !defined(GAMEENGINE_METAL)
+#include <gpu/resource_allocator.hpp>
+#endif
 #include <graphics/primitives/pass/light_manager.hpp>
 #include <graphics/primitives/scene/camera.hpp>
 #include <graphics/renderers/deferred_renderer.hpp>
@@ -216,6 +219,22 @@ void Stress::startLevel() {
     }
 }
 
+// Where the GPU memory came from: VMA blocks shared by many resources, or none (GAMEENGINE_VMA=0,
+// Metal: sokol's own allocation per resource).
+void printGpuMemory() {
+#if !defined(GAMEENGINE_METAL)
+    if (const gpu::ResourceAllocator* allocator = gpu::ResourceAllocator::active()) {
+        const gpu::ResourceAllocator::Stats stats = allocator->stats();
+        std::printf(
+            "gpu memory: %llu resources in %llu VMA blocks, %.1f of %.1f MB used\n", static_cast<unsigned long long>(stats.allocations),
+            static_cast<unsigned long long>(stats.blocks), static_cast<f64>(stats.allocated_bytes) / 1e6, static_cast<f64>(stats.block_bytes) / 1e6
+        );
+        return;
+    }
+#endif
+    std::printf("gpu memory: one allocation per resource (no VMA)\n");
+}
+
 void Stress::finishLevel() {
     const assets::LibraryStats stats = assets.stats();
     const assets::Scope::Progress progress = level.progress();
@@ -223,6 +242,7 @@ void Stress::finishLevel() {
         "level %u: %zu assets in %.0f ms, %.1f MB resident, %zu failed\n", level_index, progress.total, msSince(level_start),
         static_cast<f64>(stats.resident_bytes) / 1e6, progress.failed
     );
+    printGpuMemory();
     level_ms.push_back(msSince(level_start));
     level_active = false;
     check(progress.failed == 0, "assets failed to load");
@@ -240,6 +260,7 @@ void Stress::drain(app::Context& app) {
     check(assets.stats().resident_bytes == baseline_bytes, "memory did not return to the baseline");
     check(assets.state(handles[0]) == assets::AssetState::Unloaded, "released asset still loaded");
     std::printf("level %u: released over %d frames\n", level_index, drain_frames);
+    printGpuMemory();
     draining = false;
     drain_frames = 0;
     handles.clear();

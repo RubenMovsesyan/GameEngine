@@ -52,6 +52,7 @@
   <h4>utils</h4>
   <a href="../utils/display.html">Display</a>
   <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
 </nav>
 
 <main>
@@ -68,8 +69,19 @@
   app&rsquo;s cleanup, so members that hold GPU handles are plain members.
 </p>
 <pre><code>run(): window opens &rarr; sg_setup() &rarr; S(context) &rarr; workers start
-       &rarr; S::frame(context) every frame
+       &rarr; every frame: context.frameHooks().run() &rarr; S::frame(context)
        &rarr; workers stop + join &rarr; ~S() &rarr; sg_shutdown() &rarr; run() returns</code></pre>
+
+<h2>Frame hooks</h2>
+<p><code>context.frameHooks()</code> (a <a href="../utils/frame_hooks.html"><code>utils::FrameHooks</code></a>)
+  runs per-frame engine work at the start of every frame, before <code>S::frame</code>. A system
+  registers itself and holds the handle, so it unregisters when destroyed. The asset library
+  is the built-in user:</p>
+<pre><code>struct Game {
+    assets::AssetLibrary assets;
+    explicit Game(app::Context&amp; context) : assets(context.frameHooks()) {} // update() now runs by itself
+    void frame(app::Context&amp; context);                                     // assets are current here
+};</code></pre>
 
 <h2>The <code>AppState</code> concept</h2>
 <pre><code>template &lt;typename S&gt;

@@ -66,6 +66,7 @@
   <h4>utils</h4>
   <a href="../utils/display.html">Display</a>
   <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
 </nav>
 
 <main>
@@ -75,7 +76,9 @@
 
 <h2>Role</h2>
 <p>Loading never blocks and never fails at the call: <code>load()</code> returns a handle straight away and the asset turns up later. The same code serves a small game (load a level behind a progress bar) and a large one (stream by priority) &mdash; only <code>LibraryConfig</code> and the <code>Scope</code>s differ.</p>
-<pre><code>assets::AssetLibrary assets;
+<pre><code>// In the State: built with the Context's frame hooks, update() runs by itself at the start
+// of every frame, before frame() draws anything.
+assets::AssetLibrary assets{context.frameHooks()};
 assets::loaders::registerDefaultLoaders(assets);
 
 // A level owns a Scope. Dropping it makes its assets evictable.
@@ -86,8 +89,7 @@ auto body = level.load&lt;StandardMesh&gt;("res/car.glb#mesh/0/0"); // one thing
 level.wait();                       // low demand: block behind a loading screen, or
 draw(level.progress().fraction());  // high demand: keep drawing while it streams
 
-// Every frame, before drawing:
-assets.update();
+// In frame(): assets that finished arrive by themselves.
 if (const assets::AssetRef&lt;scene::Model&gt; model = assets.get(car)) { ... } // read-locked in here</code></pre>
 <p>An asset goes through these states:</p>
 <svg viewBox="0 0 760 150" width="100%" role="img" aria-label="Asset states" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace, monospace" font-size="13">
@@ -230,7 +232,12 @@ class Scope {
 // threads start loading.
 class AssetLibrary {
     public:
+        // Manual: call update() yourself once per frame (tools, tests, custom loops).
         explicit AssetLibrary(LibraryConfig config = {});
+        // Automatic: registers update() with `hooks` (app::Context::frameHooks()), so it runs at
+        // the start of every frame before the State's frame(), until this library is destroyed.
+        // `hooks` must outlive the library (Context outlives the State).
+        explicit AssetLibrary(utils::FrameHooks&amp; hooks, LibraryConfig config = {});
         ~AssetLibrary();
 
         AssetLibrary(const AssetLibrary&amp;) = delete;
@@ -306,7 +313,13 @@ class AssetLibrary {
 
         // --- Frame thread. Once per frame, before drawing: uploads (and, with
         // Threading::FrameThread, all the bookkeeping too), then frees what was evicted.
+        // Built with FrameHooks it runs by itself; call it only with auto update off.
         void update();
+        // With FrameHooks: off = the hook skips update() until it is turned on again, and the
+        // app calls update() itself. A loading screen doesn't need this -- it wants more
+        // update, not less: raise upload_ms with setConfig(), or Scope::wait() to block.
+        void setAutoUpdate(bool on);
+        bool autoUpdate() const;
         // Blocks until nothing is loading and eviction has caught up, with no budgets.
         void waitAll();
         // Drops everything: every handle becomes stale. Call before sg_shutdown(), with no
@@ -319,6 +332,38 @@ class AssetLibrary {
         LibraryStats stats() const;
 
         static std::filesystem::path canonical(const std::filesystem::path&amp; path);</code></pre>
+
+<h2 id="update">Who calls <code>update()</code></h2>
+<p><code>update()</code> is what makes loaded assets appear and evicted ones go: it wraps finished
+  uploads in sokol ids and destroys evicted ones, which only the frame thread may do. It must run
+  once per frame, before drawing, while the thread holds no asset guard. There are two ways to
+  build the library:</p>
+<ul>
+  <li><strong>Automatic</strong>: <code>AssetLibrary assets{context.frameHooks()}</code>. The
+    library registers <code>update()</code> as a <a href="../utils/frame_hooks.html">frame hook</a>,
+    and <code>app::Application</code> runs it at the start of every frame, before the
+    State&rsquo;s <code>frame()</code>. That point is also where no guard can still be alive. The
+    library holds its own registration, so destroying it unregisters the hook.
+    <code>model_test</code> and <code>render_test</code> do this.</li>
+  <li><strong>Manual</strong>: <code>AssetLibrary assets{config}</code>, and call
+    <code>update()</code> yourself. This is for tools and tests with no frame loop
+    (<code>asset_test</code>), or a loop that wants to time it (<code>asset_stress</code>).
+    <code>setAutoUpdate(false)</code> switches an automatic library to this until it is turned
+    back on.</li>
+</ul>
+<p><strong>Loading screens</strong> don&rsquo;t pause <code>update()</code>. They want more of it,
+  because it is the only thing that finishes uploads:</p>
+<pre><code>// Animated (a spinner or progress bar keeps drawing): give uploads more of each frame.
+LibraryConfig config = assets.config();
+config.upload_ms = 8.0f;
+assets.setConfig(config);
+// ... draw the loading screen until level.progress().complete(), then restore upload_ms
+
+// Blocking (nothing to draw meanwhile): uploads with no budget until the level is in.
+level.wait();</code></pre>
+<p><code>wait()</code> inside <code>frame()</code> doesn&rsquo;t clash with the hook: the hook ran
+  earlier in the same frame on the same thread. Don&rsquo;t call <code>update()</code> by hand
+  while auto update is on: it would spend the upload budget twice.</p>
 
 <h2 id="reading-and-writing">Reading and writing</h2>
 <p><code>get()</code> and <code>tryGet()</code> return an <code>AssetRef&lt;T&gt;</code>, and <code>getMut()</code> returns an <code>AssetMut&lt;T&gt;</code>. Each is a guard that holds the asset&rsquo;s read or write lock and acts like a pointer (<code>-&gt;</code>, <code>*</code>, <code>if (ref)</code>, <code>== nullptr</code>). There is one lock per asset, so writing one texture never holds up readers of another.</p>

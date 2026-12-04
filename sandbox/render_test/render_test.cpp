@@ -62,7 +62,7 @@ struct RenderTest {
         std::optional<graphics::Recorder> recorder;
         std::optional<graphics::primitives::pass::LightManager> lights;
         std::optional<graphics::primitives::scene::Camera> camera;
-        assets::AssetLibrary assets;
+        assets::AssetLibrary assets; // updates itself each frame (Context::frameHooks())
         assets::Scope scope;
         std::vector<assets::AssetHandle<scene::Model>> models;
 
@@ -81,7 +81,7 @@ struct RenderTest {
         RenderTest& operator=(const RenderTest&) = delete;
 };
 
-RenderTest::RenderTest(app::Context& app) {
+RenderTest::RenderTest(app::Context& app) : assets(app.frameHooks()) {
     app::CliParser cli{app.argc(), app.argv()};
     cli.defineArg<bool>("update");
     cli.parse();
@@ -186,7 +186,6 @@ void RenderTest::finish(app::Context& app) {
 }
 
 void RenderTest::frame(app::Context& app) {
-    assets.update();
     if (++frames > 600) {
         std::printf("FAIL render_test: assets did not load within 600 frames\n");
         g_exit_code = 1;

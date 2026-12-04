@@ -4,6 +4,7 @@
 #include <assets/asset_path.hpp>
 #include <assets/handle.hpp>
 #include <assets/job_pool.hpp>
+#include <utils/frame_hooks.hpp>
 
 #include <common.h>
 #include <rlog.h>
@@ -352,7 +353,12 @@ class Scope {
 // threads start loading.
 class AssetLibrary {
     public:
+        // Manual: call update() yourself once per frame (tools, tests, custom loops).
         explicit AssetLibrary(LibraryConfig config = {});
+        // Automatic: registers update() with `hooks` (app::Context::frameHooks()), so it runs at
+        // the start of every frame before the State's frame(), until this library is destroyed.
+        // `hooks` must outlive the library (Context outlives the State).
+        explicit AssetLibrary(utils::FrameHooks& hooks, LibraryConfig config = {});
         ~AssetLibrary();
 
         AssetLibrary(const AssetLibrary&) = delete;
@@ -428,7 +434,13 @@ class AssetLibrary {
 
         // --- Frame thread. Once per frame, before drawing: uploads (and, with
         // Threading::FrameThread, all the bookkeeping too), then frees what was evicted.
+        // Built with FrameHooks it runs by itself; call it only with auto update off.
         void update();
+        // With FrameHooks: off = the hook skips update() until it is turned on again, and the
+        // app calls update() itself. A loading screen doesn't need this -- it wants more
+        // update, not less: raise upload_ms with setConfig(), or Scope::wait() to block.
+        void setAutoUpdate(bool on) { m_auto_update.store(on, std::memory_order_relaxed); }
+        bool autoUpdate() const { return m_frame_hook && m_auto_update.load(std::memory_order_relaxed); }
         // Blocks until nothing is loading and eviction has caught up, with no budgets.
         void waitAll();
         // Drops everything: every handle becomes stale. Call before sg_shutdown(), with no
@@ -633,6 +645,10 @@ class AssetLibrary {
         Scope m_root;
         std::unique_ptr<JobPool> m_pool;
         std::thread m_thread; // OwnThread; stopped and joined first, then the pool
+
+        // Set by the FrameHooks constructor; reset first in ~AssetLibrary.
+        utils::FrameHooks::Handle m_frame_hook;
+        std::atomic<bool> m_auto_update{true};
 };
 
 // --- Templates -----------------------------------------------------------------------------

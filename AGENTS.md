@@ -22,7 +22,8 @@ src/graphics/  the graphics engine -- the Renderer concept, Presenter and Record
 src/scene/  Model + Material assets (handles + local transforms), submitModel/resolve to draw them
 src/assets/ AssetLibrary (handles, scopes, budgets, hot reload), JobPool + built-in loaders in loaders/ (glTF, image)
 src/app/    Application<State> (owns the State + frame loop) over Context (window, input, workers)
-src/utils/  small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg)
+src/utils/  small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg, FrameHooks:
+            per-frame work run before the State's frame())
 sandbox/    test executables (sandbox/common/: generated test assets shared between them)
 tools/      helper scripts (perf_compare.py, used by ./check perf)
 check       the test command: ./check, ./check gpu, ./check perf (see "Checking a change")
@@ -63,7 +64,8 @@ call `sg_*`.** It may drive CUDA and share a buffer with the renderer through th
 `Application` starts workers after the State's constructor and stops + joins them (via
 `workerShouldStop()`) before destroying the State, so a worker's GPU teardown finishes while
 the context is still up. Work that needs both (asset loading) decodes on `assets::AssetLibrary`'s
-workers and uploads from `AssetLibrary::update()`, called once per frame before drawing. On
+workers and uploads from `AssetLibrary::update()`, once per frame before drawing -- by itself when
+the library is built with `context.frameHooks()`, by hand when built without (tools, tests). On
 Vulkan the workers also write textures and meshes straight into GPU memory (`gpu::prepareImage` /
 `prepareBuffer`: host image copy, resizable BAR; native Vulkan + VMA, never `sg_*`), and
 `update()` only wraps them in sokol ids (`gpu::tryMake*(Prepared&&)`). Asset
@@ -85,7 +87,12 @@ an `explicit S(app::Context&)` (init: GPU up, register workers, parse
 cleanup. Application owns the State for exactly as long as the GPU is up, so members that
 hold GPU handles are plain members — no `std::optional` + `emplace` dance. The State,
 workers and helpers take `app::Context&` (the non-template base: window, input, DebugUI,
-workers, quit), never `Application<S>&`. The sandboxes still keep their GPU members in
+workers, quit, frame hooks), never `Application<S>&`. Engine work that must run every frame
+before `frame()` registers with `context.frameHooks()` (`utils::FrameHooks`; `app::Context`
+runs it first each frame) and holds the returned Handle itself, so destroying the system
+unregisters it. Build the library as `assets(context.frameHooks())` and never call `update()`
+yourself; a loading screen raises `upload_ms` or calls `Scope::wait()` instead of pausing it
+(`setAutoUpdate(false)` is the manual escape hatch). The sandboxes still keep their GPU members in
 `std::optional` from before; new code shouldn't.
 
 **Every module gets a `docs/` page** — an HTML page (dark mode) explaining how that module

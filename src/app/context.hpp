@@ -3,6 +3,7 @@
 #include <app/debug_ui.hpp>
 #include <app/input_state.hpp>
 #include <app/worker.hpp>
+#include <utils/frame_hooks.hpp>
 
 #if !defined(GAMEENGINE_METAL)
 #include <gpu/resource_allocator.hpp>
@@ -76,6 +77,11 @@ class Context {
         void quit();
 
         InputState& input() { return m_input; }
+
+        // Run every frame, on the frame thread, before the State's frame() -- in the order
+        // added. Systems register here and hold the Handle (assets::AssetLibrary does when
+        // built with this: its update() then runs by itself). Outlives the State.
+        utils::FrameHooks& frameHooks() { return m_frame_hooks; }
         // Constructed before the State (needs sg_setup() to already be up). Owned here, not
         // by a renderer -- a debug panel toggling engine-wide features isn't tied to one
         // render target.
@@ -138,6 +144,7 @@ class Context {
         Callback m_frame;
         Callback m_cleanup;
         InputState m_input;
+        utils::FrameHooks m_frame_hooks;
         std::optional<DebugUI> m_debug_ui;
 #if !defined(GAMEENGINE_METAL)
         // Sub-allocated memory for immutable buffers/images; made after sg_setup(), destroyed

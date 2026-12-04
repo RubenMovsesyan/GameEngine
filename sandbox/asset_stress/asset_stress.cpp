@@ -153,6 +153,8 @@ struct Stress {
         void check(bool ok, const char* what);
 };
 
+// The library is built without frameHooks(): update() is called by hand in frame(), so it can
+// be timed on its own -- the manual mode a tool or custom loop would use.
 Stress::Stress(app::Context& app) : assets(libraryConfig(app)) {
     app::CliParser cli{app.argc(), app.argv()};
     cli.defineArg<std::string>("threading");

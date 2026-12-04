@@ -118,6 +118,7 @@ void Context::frameCallback(void* user_data) {
     Context& app = *static_cast<Context*>(user_data);
 
     app.m_input.beginFrame();
+    app.m_frame_hooks.run(); // e.g. AssetLibrary::update(): before frame() draws anything
     if (app.m_frame) {
         app.m_frame(app);
     }

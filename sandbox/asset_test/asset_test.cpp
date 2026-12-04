@@ -5,6 +5,7 @@
 #include <assets/job_pool.hpp>
 #include <assets/loaders/gltf.hpp>
 #include <assets/loaders/image.hpp>
+#include <utils/frame_hooks.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -930,6 +931,68 @@ void testGltf() {
 
 } // namespace
 
+// FrameHooks on its own, then a library that updates itself through it (app::Context's path).
+void testFrameHooks() {
+    utils::FrameHooks hooks;
+    std::vector<int> order;
+    utils::FrameHooks::Handle second;
+    utils::FrameHooks::Handle late;
+    utils::FrameHooks::Handle first = hooks.add([&] { order.push_back(1); });
+    second = hooks.add([&] {
+        order.push_back(2);
+        // Removes itself while running, and adds one that first runs on the next run().
+        second.reset();
+        late = hooks.add([&] { order.push_back(3); });
+    });
+    hooks.run();
+    CHECK((order == std::vector<int>{1, 2}));
+    order.clear();
+    hooks.run();
+    CHECK((order == std::vector<int>{1, 3}));
+    utils::FrameHooks::Handle moved = std::move(first);
+    CHECK(!first && moved);
+    moved.reset();
+    late.reset();
+    CHECK(hooks.size() == 0);
+
+    write("hooked.txt", "auto");
+    write("manual.txt", "manual");
+    {
+        AssetLibrary library(hooks, tight());
+        registerTestTypes(library);
+        CHECK(hooks.size() == 1 && library.autoUpdate());
+        // Nothing calls update() here: the hook does.
+        const auto hooked = library.load<Blob>(g_dir / "hooked.txt");
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (library.state(hooked) != AssetState::Ready && std::chrono::steady_clock::now() < until) {
+            hooks.run();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(library.state(hooked) == AssetState::Ready);
+
+        // Off: the hook skips update(), so nothing is installed until it is back on.
+        library.setAutoUpdate(false);
+        CHECK(!library.autoUpdate());
+        const auto manual = library.load<Blob>(g_dir / "manual.txt");
+        for (int i = 0; i < 100; i++) {
+            hooks.run();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(library.state(manual) != AssetState::Ready);
+        library.setAutoUpdate(true);
+        for (int i = 0; i < 3000 && library.state(manual) != AssetState::Ready; i++) {
+            hooks.run();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(library.state(manual) == AssetState::Ready);
+    }
+    // The library took its hook with it, and running afterwards touches nothing (ASan).
+    CHECK(hooks.size() == 0);
+    hooks.run();
+    // Built without hooks: manual.
+    CHECK(!AssetLibrary().autoUpdate());
+}
+
 int main() {
     initLog(1024 * 1024);
     const fs::path base = fs::temp_directory_path() / ("asset_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -958,6 +1021,7 @@ int main() {
         {"idle", testIdle},
         {"images", testImages},
         {"gltf", testGltf},
+        {"frame hooks", testFrameHooks},
     };
     for (const Threading threading : {Threading::FrameThread, Threading::OwnThread}) {
         g_threading = threading;

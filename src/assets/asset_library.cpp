@@ -138,7 +138,16 @@ AssetLibrary::AssetLibrary(LibraryConfig config)
     }
 }
 
+AssetLibrary::AssetLibrary(utils::FrameHooks& hooks, LibraryConfig config) : AssetLibrary(config) {
+    m_frame_hook = hooks.add([this] {
+        if (m_auto_update.load(std::memory_order_relaxed)) {
+            update();
+        }
+    });
+}
+
 AssetLibrary::~AssetLibrary() {
+    m_frame_hook.reset(); // no update() from the hook into a half-destroyed library
     if (m_thread.joinable()) {
         {
             std::lock_guard lock(m_inbox->mutex);

@@ -66,6 +66,7 @@
   <h4>utils</h4>
   <a href="utils/display.html">Display</a>
   <a href="utils/video_encoder.html">VideoEncoder</a>
+  <a href="utils/frame_hooks.html">FrameHooks</a>
 </nav>
 
 <main>
@@ -101,7 +102,7 @@
 </div>
 <div class="box">
   <div class="name">utils/</div>
-  <div class="desc">Cross-cutting helpers with no GPU dependency — the <code>Display</code> concept and <a href="utils/video_encoder.html"><code>VideoEncoder</code></a> (frames &rarr; ffmpeg).</div>
+  <div class="desc">Cross-cutting helpers with no GPU dependency — the <code>Display</code> concept, <a href="utils/video_encoder.html"><code>VideoEncoder</code></a> (frames &rarr; ffmpeg) and <a href="utils/frame_hooks.html"><code>FrameHooks</code></a> (per-frame work before the State&rsquo;s <code>frame()</code>).</div>
 </div>
 
 <p>
@@ -116,12 +117,27 @@
 <h2 id="frame">One frame, end to end</h2>
 
 <p>
-  <code>app::Application</code> owns a worker thread running <code>graphics::Renderer</code>'s
-  own loop: <code>beginFrame()</code> → <code>renderMesh()</code> per mesh (geometry/G-buffer
-  pass) → <code>endFrame()</code> (lighting pass into an HDR target, then a sky pass fills
-  the background pixels, then <code>PostProcessChain</code> — tonemap then FXAA — narrows
-  that to the swapchain). See
-  <a href="graphics/renderer.html">Renderer</a> for the full pass breakdown and a diagram.
+  sokol_app calls <code>app::Context</code> once per frame, on the frame thread (the only thread
+  that calls <code>sg_*</code>):
+</p>
+<ol>
+  <li><strong>Frame hooks</strong> (<a href="utils/frame_hooks.html"><code>context.frameHooks()</code></a>):
+    engine work that must come first. The built-in one is
+    <a href="assets/asset_library.html#update"><code>AssetLibrary::update()</code></a>, which wraps
+    assets the decode workers finished (already in GPU memory) in sokol ids and frees evicted
+    ones.</li>
+  <li><strong>The State&rsquo;s <code>frame()</code></strong>: game logic, then drawing. A renderer
+    (<a href="graphics/renderer.html"><code>graphics::Renderer</code></a>, e.g.
+    <code>DeferredRenderer</code>: shadow cascades, G-buffer, lighting, sky, tonemap, FXAA) records
+    its passes in <code>render()</code>, and
+    <a href="graphics/presenter.html"><code>graphics::Presenter</code></a> blits the result to the
+    swapchain and calls <code>sg_commit()</code>.</li>
+</ol>
+<p>
+  Meanwhile, off the frame thread: the asset library&rsquo;s decode workers (decode, mips, and on
+  Vulkan writing GPU memory; <a href="gpu/resource_allocator.html"><code>gpu::ResourceAllocator</code></a>),
+  its library thread with <code>Threading::OwnThread</code>, and any <code>app::Worker</code>
+  (a CUDA simulation, for example).
 </p>
 
 <h2 id="build">Build system</h2>

@@ -48,7 +48,8 @@ struct Sandbox {
         std::optional<graphics::primitives::scene::Camera> camera;
 
         // Loaded once, shared: the grid and the standalone copy both draw this one Model.
-        assets::AssetLibrary assets{{.hot_reload = true}}; // save the .glb again and it updates live
+        // update() runs by itself at the start of every frame (Context::frameHooks()).
+        assets::AssetLibrary assets; // hot reload on: save the .glb again and it updates live
         assets::AssetHandle<scene::Model> model;
         assets::AssetHandle<std::vector<graphics::primitives::scene::Light>> light_set;
         u32 model_version = 0; // what the grid was built from; changes on reload
@@ -107,7 +108,7 @@ void parseCli(app::Context& app, Sandbox& sandbox) {
     sandbox.model_path = *model_arg;
 }
 
-Sandbox::Sandbox(app::Context& app) {
+Sandbox::Sandbox(app::Context& app) : assets(app.frameHooks(), {.hot_reload = true}) {
     Sandbox& sandbox = *this;
     parseCli(app, sandbox);
 
@@ -220,7 +221,6 @@ void Sandbox::frame(app::Context& app) {
     const f32 dt = std::chrono::duration<f32>(now - sandbox.last_time).count();
     sandbox.last_time = now;
 
-    sandbox.assets.update(); // before drawing: the only place assets appear or disappear
     buildGrid(sandbox);
     buildLights(sandbox);
 

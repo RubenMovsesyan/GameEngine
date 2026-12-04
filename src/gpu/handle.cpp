@@ -62,6 +62,52 @@ ImageHandle tryMakeImage(const sg_image_desc& desc) {
     return tryMakeResource<ImageHandle, sg_image, sg_image_desc, sg_make_image, sg_query_image_state, sg_destroy_image>(desc, "image");
 }
 
+PreparedBuffer prepareBuffer([[maybe_unused]] const sg_buffer_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr) {
+        return allocator->prepareBuffer(desc);
+    }
+#endif
+    return {};
+}
+
+PreparedImage prepareImage([[maybe_unused]] const sg_image_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr) {
+        return allocator->prepareImage(desc);
+    }
+#endif
+    return {};
+}
+
+BufferHandle tryMakeBuffer([[maybe_unused]] PreparedBuffer&& prepared) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && prepared) {
+        return allocator->wrap(std::move(prepared));
+    }
+#endif
+    RLOG(LL_ERROR, "gpu: no prepared buffer to wrap");
+    return nullptr;
+}
+
+ImageHandle tryMakeImage([[maybe_unused]] PreparedImage&& prepared) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && prepared) {
+        return allocator->wrap(std::move(prepared));
+    }
+#endif
+    RLOG(LL_ERROR, "gpu: no prepared image to wrap");
+    return nullptr;
+}
+
+namespace detail {
+void discardPrepared([[maybe_unused]] void* memory) {
+#if !defined(GAMEENGINE_METAL)
+    ResourceAllocator::discard(memory);
+#endif
+}
+} // namespace detail
+
 ViewHandle tryMakeView(const sg_view_desc& desc) {
     return tryMakeResource<ViewHandle, sg_view, sg_view_desc, sg_make_view, sg_query_view_state, sg_destroy_view>(desc, "view");
 }

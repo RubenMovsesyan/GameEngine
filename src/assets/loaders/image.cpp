@@ -123,11 +123,16 @@ Result<PixelData> decodeImageFile(DecodeContext& context) {
     } else if (!context.label().empty() && context.label() != "srgb") {
         return std::unexpected("unknown image label \"" + context.label() + "\" (srgb, linear)");
     }
-    return context.readFile(context.file()).and_then([space](const std::vector<u8>& bytes) { return decodeImage(bytes, space); });
+    return context.readFile(context.file()).and_then([space](const std::vector<u8>& bytes) { return decodeImage(bytes, space); }).transform(prepared);
+}
+
+PixelData prepared(PixelData pixels) {
+    prepareUpload(pixels);
+    return pixels;
 }
 
 Result<Texture> uploadTexture(UploadContext&, PixelData&& pixels) {
-    std::optional<Texture> texture = Texture::tryCreate(pixels);
+    std::optional<Texture> texture = Texture::tryCreate(std::move(pixels));
     if (!texture) {
         return std::unexpected("the GPU texture could not be created");
     }

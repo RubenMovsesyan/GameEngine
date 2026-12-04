@@ -95,10 +95,15 @@ void buildMipChain(graphics::primitives::scene::PixelData&amp; pixels);
 // Decoder for image files. Label: &quot;&quot; or &quot;srgb&quot;, or &quot;linear&quot;.
 Result&lt;graphics::primitives::scene::PixelData&gt; decodeImageFile(DecodeContext&amp; context);
 
+// Decode-worker side of an upload: writes the pixels into a GPU image now when the device
+// allows it (graphics::primitives::scene::prepareUpload), so the frame thread only wraps it.
+graphics::primitives::scene::PixelData prepared(graphics::primitives::scene::PixelData pixels);
+
 Result&lt;graphics::primitives::scene::Texture&gt; uploadTexture(UploadContext&amp; context, graphics::primitives::scene::PixelData&amp;&amp; pixels);</code></pre>
 
 <h2>Worth knowing</h2>
 <ul>
+  <li><strong>The GPU write happens on the worker.</strong> <code>decodeImageFile</code> (and the glTF loader's embedded images) end with <code>prepared()</code>, so where the device supports host image copy the texture is already in GPU memory when it reaches <code>uploadTexture</code>, which then only wraps it. See <a href="../gpu/resource_allocator.html"><code>gpu::ResourceAllocator</code></a>.</li>
   <li><strong>Mips are averaged in linear light</strong> for sRGB images. Averaging the stored bytes would darken them: black and white average to 188, not 128.</li>
   <li>Mips add a third to a texture&rsquo;s memory. They used to cost far more in upload time, because sokol waited for the GPU after each level; textures that fit in the frame&rsquo;s staging buffer now upload all levels in one go (see <a href="asset_library.html">AssetLibrary</a>).</li>
   <li>Odd sizes round down per level, as the GPU expects.</li>

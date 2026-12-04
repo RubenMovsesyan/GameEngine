@@ -22,6 +22,10 @@ void buildMipChain(graphics::primitives::scene::PixelData& pixels);
 // Decoder for image files. Label: "" or "srgb", or "linear".
 Result<graphics::primitives::scene::PixelData> decodeImageFile(DecodeContext& context);
 
+// Decode-worker side of an upload: writes the pixels into a GPU image now when the device
+// allows it (graphics::primitives::scene::prepareUpload), so the frame thread only wraps it.
+graphics::primitives::scene::PixelData prepared(graphics::primitives::scene::PixelData pixels);
+
 Result<graphics::primitives::scene::Texture> uploadTexture(UploadContext& context, graphics::primitives::scene::PixelData&& pixels);
 
 } // namespace assets::loaders

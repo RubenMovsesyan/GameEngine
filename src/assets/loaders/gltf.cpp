@@ -284,6 +284,7 @@ Result<GltfData> decodeGltf(DecodeContext& context) {
             }
             mesh->label = "mesh/" + std::to_string(m) + "/" + std::to_string(p);
             mesh->material = primitive.material != nullptr ? cgltf_material_index(&data, primitive.material) : default_material;
+            prepareUpload(mesh->data); // write it into GPU memory here, off the frame thread, when the device allows
             mesh_index[{&data.meshes[m], p}] = out.meshes.size();
             out.meshes.push_back(std::move(*mesh));
         }
@@ -312,7 +313,7 @@ Result<scene::Model> uploadGltf(UploadContext& context, GltfData&& gltf) {
             source.encoded == nullptr
                 ? context.load<Texture>(AssetPath{source.file, space == ColorSpace::Srgb ? std::string{} : suffix})
                 : context.publishJob<Texture, PixelData>("image/" + std::to_string(*image) + "/" + suffix, [bytes = source.encoded, space] {
-                      return decodeImage(*bytes, space);
+                      return decodeImage(*bytes, space).transform(prepared);
                   });
         textures.emplace(std::pair{*image, space}, handle);
         return handle;
@@ -355,7 +356,7 @@ Result<scene::Model> uploadGltf(UploadContext& context, GltfData&& gltf) {
 }
 
 Result<StandardMesh> uploadMesh(UploadContext&, MeshData&& mesh) {
-    std::optional<StandardMesh> uploaded = StandardMesh::tryCreate(mesh.vertices, mesh.indices);
+    std::optional<StandardMesh> uploaded = StandardMesh::tryCreate(std::move(mesh));
     if (!uploaded) {
         return std::unexpected("the GPU buffers could not be created");
     }

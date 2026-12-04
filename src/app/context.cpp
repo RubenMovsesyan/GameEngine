@@ -94,7 +94,9 @@ void Context::initCallback(void* user_data) {
     sg_setup(&desc);
 #if !defined(GAMEENGINE_METAL)
     if (envFlag("GAMEENGINE_VMA", true)) {
-        app.m_resource_allocator.emplace();
+        // Worker uploads: assets' GPU memory is created and filled by the decode workers, and
+        // the frame thread only wraps it (gpu::prepare*). Off = everything uploads in update().
+        app.m_resource_allocator.emplace(gpu::ResourceAllocator::Options{.prepare = envFlag("GAMEENGINE_WORKER_UPLOADS", true), .host_image_copy = sapp_get_environment().vulkan.host_image_copy});
     }
 #endif
 
@@ -195,6 +197,7 @@ void Context::runLoop(Callback init, Callback frame, Callback cleanup) {
     desc.logger.func = slog_func;
     desc.disable_vsync = !envFlag("GAMEENGINE_VSYNC", m_config.vsync);
     desc.vulkan_validation = envFlag("GAMEENGINE_VK_VALIDATION", m_config.vulkan_validation);
+    desc.vulkan_host_image_copy = true; // used only if the driver has it (gpu::ResourceAllocator)
 
     sapp_run(&desc);
 }

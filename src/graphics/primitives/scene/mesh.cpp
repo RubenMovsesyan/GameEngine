@@ -26,6 +26,38 @@ sg_buffer_desc indexBufferDesc(std::span<const u32> indices, const char* label) 
 
 } // namespace
 
+void prepareUpload(MeshData& mesh) {
+    if (mesh.prepared_vertices || mesh.vertices.empty() || mesh.indices.empty()) {
+        return;
+    }
+    gpu::PreparedBuffer vertices = gpu::prepareBuffer(vertexBufferDesc(mesh.vertices, "mesh vertex buffer"));
+    gpu::PreparedBuffer indices = vertices ? gpu::prepareBuffer(indexBufferDesc(mesh.indices, "mesh index buffer")) : gpu::PreparedBuffer{};
+    if (!vertices || !indices) {
+        return; // both or neither; an unused one frees itself
+    }
+    mesh.prepared_vertices = std::move(vertices);
+    mesh.prepared_indices = std::move(indices);
+    mesh.prepared_index_count = static_cast<u32>(mesh.indices.size());
+    mesh.prepared_bytes = mesh.byteSize();
+    mesh.vertices = {};
+    mesh.indices = {};
+}
+
+std::optional<StandardMesh> StandardMesh::tryCreate(MeshData&& data) {
+    if (!data.prepared_vertices) {
+        return tryCreate(data.vertices, data.indices);
+    }
+    StandardMesh mesh;
+    mesh.m_vertices = gpu::tryMakeBuffer(std::move(data.prepared_vertices));
+    mesh.m_indices = gpu::tryMakeBuffer(std::move(data.prepared_indices));
+    mesh.m_index_count = data.prepared_index_count;
+    mesh.m_byte_size = data.prepared_bytes;
+    if (mesh.m_vertices == nullptr || mesh.m_indices == nullptr) {
+        return std::nullopt;
+    }
+    return mesh;
+}
+
 StandardMesh StandardMesh::create(std::span<const Vertex> vertices, std::span<const u32> indices) {
     std::optional<StandardMesh> mesh = tryCreate(vertices, indices);
     if (!mesh) {

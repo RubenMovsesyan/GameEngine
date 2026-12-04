@@ -22,16 +22,24 @@ struct PixelData {
     u32 height = 0;
     std::vector<u8> bytes;
     std::vector<Level> levels;
+    // Set by prepareUpload(): the GPU image already holds the pixels, and `bytes` is freed.
+    gpu::PreparedImage prepared;
+    usize prepared_bytes = 0;
 
-    usize byteSize() const { return bytes.size(); }
+    usize byteSize() const { return bytes.size(); } // CPU memory still waiting to upload
 };
+
+// Any thread (a decode worker): creates the GPU image and writes the pixels into it now, so
+// Texture::tryCreate() on the frame thread only wraps it. Leaves `pixels` as it was when the
+// device can't (see gpu::prepareImage); tryCreate() then uploads it the usual way.
+void prepareUpload(PixelData& pixels);
 
 // A GPU-resident 2D texture. Copies share the same image.
 class Texture {
     public:
         // Failure is fatal in create(), nullopt in tryCreate().
         static Texture create(std::span<const u8> pixels, u32 width, u32 height, sg_pixel_format format = SG_PIXELFORMAT_RGBA8);
-        static std::optional<Texture> tryCreate(const PixelData& pixels);
+        static std::optional<Texture> tryCreate(PixelData&& pixels);
 
         static Texture solid(std::array<u8, 4> rgba); // 1x1
         static Texture checkerboard();                // 2x2 fuchsia/black: "this failed to load"
@@ -46,6 +54,7 @@ class Texture {
 
     private:
         Texture() = default;
+        static std::optional<Texture> withView(gpu::ImageHandle image); // adds the texture view
 
         gpu::ImageHandle m_image;
         gpu::ViewHandle m_view;

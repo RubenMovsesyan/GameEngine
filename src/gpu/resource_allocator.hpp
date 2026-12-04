@@ -7,6 +7,7 @@
 #include <sokol_gfx.h>
 
 #include <atomic>
+#include <memory>
 
 struct VmaAllocator_T;
 
@@ -22,14 +23,23 @@ namespace gpu {
 // data as it always has. Its memory is released through sokol's deferred-destruction queue
 // (sg_vk_defer_release), so it is freed only once the GPU is done with it.
 //
+// It can also prepare a resource on any thread (gpu::prepareBuffer/prepareImage): create it and
+// write its contents with the CPU -- images by host image copy (VK_EXT_host_image_copy), buffers
+// by memcpy into device-local, host-visible memory (resizable BAR) -- so the frame thread only
+// wraps it (gpu::tryMake*(Prepared&&)): no staging copy, no command, no new block on that thread.
+//
 // app::Context owns one: made right after sg_setup(), destroyed right after sg_shutdown() (which
 // runs the last deferred releases). While it exists, gpu::tryMakeBuffer/tryMakeImage send every
 // resource handles() accepts here; everything else, and anything that fails here, goes to
-// sokol as before. Vulkan only. Frame thread only, like the rest of sokol (VMA itself is
-// thread-safe, for when creation moves to the workers).
+// sokol as before. Vulkan only. prepare*() and discard() on any thread; the rest on the frame
+// thread, like the rest of sokol.
 class ResourceAllocator {
     public:
-        ResourceAllocator(); // sokol must be set up
+        struct Options {
+                bool prepare = true;          // allow prepare*() at all
+                bool host_image_copy = false; // VK_EXT_host_image_copy is enabled on sokol's device
+        };
+        explicit ResourceAllocator(Options options); // sokol must be set up
         ~ResourceAllocator();
         ResourceAllocator(const ResourceAllocator&) = delete;
         ResourceAllocator& operator=(const ResourceAllocator&) = delete;
@@ -43,6 +53,15 @@ class ResourceAllocator {
         BufferHandle tryMakeBuffer(const sg_buffer_desc& desc);
         ImageHandle tryMakeImage(const sg_image_desc& desc);
 
+        // Any thread. Empty if this resource or this device can't (see gpu::prepare*).
+        PreparedBuffer prepareBuffer(const sg_buffer_desc& desc);
+        PreparedImage prepareImage(const sg_image_desc& desc);
+        // Frame thread.
+        BufferHandle wrap(PreparedBuffer&& prepared);
+        ImageHandle wrap(PreparedImage&& prepared);
+        // Any thread: frees prepared memory sokol never saw.
+        static void discard(void* memory);
+
         struct Stats {
                 u64 allocations = 0;     // live resources made here
                 u64 blocks = 0;          // vkAllocateMemory blocks VMA holds for them
@@ -55,6 +74,8 @@ class ResourceAllocator {
         static ResourceAllocator* active();
 
     private:
+        struct Native; // Vulkan device, host image copy entry points and per-format answers
+        std::unique_ptr<Native> m_native;
         VmaAllocator_T* m_vma = nullptr;
         std::atomic<u64> m_live{0}; // resources not yet released; must be 0 at destruction
 };

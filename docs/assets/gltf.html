@@ -125,6 +125,7 @@ Result&lt;graphics::primitives::scene::StandardMesh&gt; uploadMesh(UploadContext
 
 <h2>Worth knowing</h2>
 <ul>
+  <li><strong>Geometry reaches the GPU on the worker.</strong> <code>decodeGltf</code> calls <code>prepareUpload()</code> on every mesh, so with resizable BAR its vertices and indices are written into GPU buffers during decoding and <code>uploadMesh</code> only wraps them. Otherwise <code>uploadMesh</code> uploads them on the frame thread as before.</li>
   <li><strong>Nothing is duplicated.</strong> A mesh used by two nodes uploads once; an image used by two materials in the same colour space decodes once. External images are ordinary texture assets, so two glTF files sharing one share it.</li>
   <li><strong>One image, two colour spaces.</strong> Base colour is sRGB, metallic-roughness is linear data; the label (<code>image/0/srgb</code>, <code>wood.png#linear</code>) keeps them apart.</li>
   <li>A glTF scene is a forest: <code>node/&lt;i&gt;</code> is the model under root node <code>i</code>, the unlabelled model is all of them.</li>

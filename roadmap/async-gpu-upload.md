@@ -1,6 +1,6 @@
 # GPU uploads off the frame thread
 
-*2026-12-03: steps 0, 1 and 3 done (measured, injection on our sokol branch, VMA). Next: 2 + 4.*
+*2026-12-03: steps 0-5 done: textures and meshes are written into GPU memory by the decode workers; the frame thread only wraps them. Left: a churn stress (6), the upload budget default, Metal (7).*
 
 Take uploads (and GPU frees) out of `AssetLibrary::update()`, so streaming a level costs the
 frame thread microseconds instead of its 2 ms upload budget.
@@ -113,6 +113,40 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
 - The big-texture case barely moved on load time: its cost is the staging `memcpy` (step 0),
   which only step 4 removes.
 
+## Steps 2, 4, 5: worker uploads (measured 2026-12-03)
+
+`GAMEENGINE_WORKER_UPLOADS=0` vs `=1` (both with VMA), same binary, 5 interleaved runs:
+
+| | 1,000 models, 256² | 200 models, 1024² |
+|---|---|---|
+| level load | 140 → 74 ms (−47%) | 352 → 185 ms (−47%) |
+| `update()`, p99 | 2.81 → 2.34 ms (same) | 4.71 → 0.53 ms (−89%) |
+| loading frames, median | 3.34 → 3.59 ms (same) | 3.26 → 0.38 ms (−88%) |
+| loading frames, p99 | 6.73 → 6.47 ms | 7.17 → 3.51 ms |
+| present, p99 | 1.00 → 1.87 ms (flagged worse, see below) | 1.51 → 2.70 ms (same) |
+
+- **How it differs from the design above:** no third uploader kind in the library. The decoded
+  types carry the prepared memory instead (`PixelData::prepared`, `MeshData::prepared_*`). The
+  decoders call `prepareUpload()`, and the existing uploaders wrap whatever is prepared and
+  upload the rest. Custom uploaders are unaffected. `byteSize()` counts only the CPU bytes still
+  waiting, so `upload_bytes` and `decoded_budget` see a prepared asset as almost free. GPU frees
+  still go through sokol's deferred queue on the frame thread (`sg_vk_defer_release`). With VMA
+  they are cheap, so there is no worker-side retire list.
+- **Big textures: done.** The frame thread no longer touches pixels, and `update()` p99 is half a
+  millisecond.
+- **Many small assets: the budget is now the dial.** A wrap costs ~10 µs (sokol ids plus
+  library bookkeeping), and `update()` keeps wrapping until `upload_ms` (2 ms) runs out. With
+  `upload_ms = 0.3`, worker uploads load the 1,000 models in 86 ms (`update()` median 0.17 ms);
+  the old path takes 334 ms at that budget. Open: lower the default when worker uploads are
+  on.
+- **The present p99 regression is a workload mix, not a cost.** With the whole scene drawn at
+  rest (a 200-frame hold, measured and removed), `present` is 0.77 ms median and ~1.1 ms p90 in
+  both modes. Loading now takes fewer frames, so more of the sampled frames draw nearly every
+  model.
+- Correctness: `render_test` is pixel-identical (its models use external textures and meshes,
+  so it exercises both paths). Sync validation is clean in both threading modes. `./check gpu`
+  passes.
+
 ## Steps
 
 0. **Measure.** Done; see above.
@@ -123,7 +157,7 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
    from UNDEFINED and discards the pixels) and is never put on sokol's delete queue. Additive:
    ElectronCloud is unaffected. Could also be offered to upstream `floooh/sokol`, so we'd stop
    carrying it ourselves.
-2. **Not yet; moved next to step 4, its only user.** **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
+2. **Done (with step 4).** **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
    drivers) when present; report it through `sg_vk_query_device_info` along with the BAR
    memory type.
 3. **Done: `gpu::ResourceAllocator` (docs/gpu/resource_allocator.html).** **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/gpu/`
@@ -131,17 +165,19 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
    submodule, or our own), and hands them to sokol by injection. Same thread as today, so
    there is no new threading risk. The step-0 numbers suggest this alone removes most of the
    small-asset upload cost and most of the free cost. Measure it before going on.
-4. **`src/gpu/` on the workers:** create images with `HOST_TRANSFER` usage, check
+4. **Done (`gpu::prepareImage` / `prepareBuffer`).** **`src/gpu/` on the workers:** create images with `HOST_TRANSFER` usage, check
    `VkHostImageCopyDevicePerformanceQuery::optimalDeviceAccess` per format (fallback if false),
    `vkTransitionImageLayoutEXT`, `vkCopyMemoryToImageEXT` per mip, transition to
    `SHADER_READ_ONLY_OPTIMAL`; buffers from the BAR memory type. Plus the retire list. VMA's
    allocator is thread-safe.
-5. **`src/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
+5. **Done, more simply (see above).** **`src/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
    switch Texture and StandardMesh over.
 6. **Verify:**
    - `./check gpu` with the validation layer's synchronization validation on.
    - `render_test` pixel-identical.
    - An `asset_stress` churn mode: evict and reload while drawing, to catch premature frees.
+     **Not done.** Frees take the same path as in step 3, and a prepared resource that is never
+     wrapped was never seen by the GPU. It is still worth having.
    - `./check perf`. Targets: `update_p99` while streaming under 0.3 ms, release frames no
      longer paying for frees, load time no worse, idle unchanged.
 7. **Metal (later):** sokol already injects `mtl_textures` / `mtl_buffers`. `MTLDevice` is

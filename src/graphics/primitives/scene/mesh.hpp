@@ -21,9 +21,20 @@ struct Vertex {
 struct MeshData {
     std::vector<Vertex> vertices;
     std::vector<u32> indices;
+    // Set by prepareUpload(): the GPU buffers already hold the geometry, and the vectors are freed.
+    gpu::PreparedBuffer prepared_vertices;
+    gpu::PreparedBuffer prepared_indices;
+    u32 prepared_index_count = 0;
+    usize prepared_bytes = 0;
 
+    // CPU memory still waiting to upload.
     usize byteSize() const { return vertices.size() * sizeof(Vertex) + indices.size() * sizeof(u32); }
 };
+
+// Any thread (a decode worker): creates the GPU buffers and writes the geometry into them now,
+// so StandardMesh::tryCreate() on the frame thread only wraps them. Leaves `mesh` as it was
+// when the device can't (see gpu::prepareBuffer).
+void prepareUpload(MeshData& mesh);
 
 // Inverse-transpose of mat3(model), padded to mat4; correct under non-uniform scale.
 inline Eigen::Matrix4f normalMatrix(const Eigen::Matrix4f& model) {
@@ -55,6 +66,7 @@ class StandardMesh {
         // Failure is fatal in create(), nullopt in tryCreate().
         static StandardMesh create(std::span<const Vertex> vertices, std::span<const u32> indices);
         static std::optional<StandardMesh> tryCreate(std::span<const Vertex> vertices, std::span<const u32> indices);
+        static std::optional<StandardMesh> tryCreate(MeshData&& mesh); // wraps it if prepared
         // Shares the source's vertex/index buffers -- lossy, drops its per-instance transforms.
         static StandardMesh fromInstanced(const InstancedMesh&);
 

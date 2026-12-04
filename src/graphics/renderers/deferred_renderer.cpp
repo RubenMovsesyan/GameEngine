@@ -316,7 +316,7 @@ void DeferredRenderer::submit(
     item.instance_count = mesh.instanceCount();
     item.model = model;
     item.normal_matrix = primitives::scene::normalMatrix(model);
-    item.material = &material;
+    item.material = material;
     item.world_bounds = world_bounds;
     item.camera_visible = camera_visible;
 
@@ -394,10 +394,9 @@ void DeferredRenderer::recordGBufferPass() {
         const bool instanced = item.instance.id != SG_INVALID_ID;
         sg_apply_pipeline(instanced ? m_gbuffer_instanced_pipeline : m_gbuffer_pipeline);
 
-        const primitives::scene::Material& material = *item.material;
-        const sg_view albedo = material.baseColorTexture() ? material.baseColorTexture()->view() : *m_white_texture;
-        const sg_view metallic_roughness =
-            material.metallicRoughnessTexture() ? material.metallicRoughnessTexture()->view() : *m_white_texture;
+        const primitives::scene::Material& material = item.material;
+        const sg_view albedo = material.base_color.id != SG_INVALID_ID ? material.base_color : *m_white_texture;
+        const sg_view metallic_roughness = material.metallic_roughness.id != SG_INVALID_ID ? material.metallic_roughness : *m_white_texture;
 
         sg_bindings bindings = {};
         bindings.vertex_buffers[0] = item.vertex;
@@ -418,8 +417,8 @@ void DeferredRenderer::recordGBufferPass() {
         applyUniforms(UB_gbuffer_vs_params, vs_params);
 
         gbuffer_fs_params_t fs_params{
-            .base_color_factor = material.baseColorFactor(),
-            .metallic_roughness_factor = Eigen::Vector4f(material.metallicFactor(), material.roughnessFactor(), 0.0f, 0.0f),
+            .base_color_factor = material.base_color_factor,
+            .metallic_roughness_factor = Eigen::Vector4f(material.metallic_factor, material.roughness_factor, 0.0f, 0.0f),
         };
         applyUniforms(UB_gbuffer_fs_params, fs_params);
 

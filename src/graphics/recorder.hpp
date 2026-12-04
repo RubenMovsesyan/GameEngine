@@ -45,6 +45,10 @@ class Recorder {
                 u32 fps = 60;
                 std::string path = "recording.mp4";
                 u32 crf = 16; // x264 quality; see utils::VideoEncoder::Config
+                // When set, each frame's RGBA8 pixels (width * height * 4, top row first) go
+                // here instead of to a video: no file, no ffmpeg needed. For tests that look
+                // at what was rendered.
+                std::function<void(std::span<const u8>)> on_frame;
         };
 
         explicit Recorder(Config config);
@@ -60,7 +64,6 @@ class Recorder {
         // place of Presenter::present while recording.
         template <Renderer R>
         void present(R& renderer, const std::function<void()>& overlay = {}) {
-            m_presenter.beginFrame();
             const sg_view image = renderer.render(static_cast<int>(m_config.width), static_cast<int>(m_config.height));
             captureAndPresent(image, overlay);
         }
@@ -84,7 +87,7 @@ class Recorder {
 
         Config m_config;
         Presenter m_presenter; // shows each frame in the window and owns the frame commit
-        utils::VideoEncoder m_encoder;
+        std::optional<utils::VideoEncoder> m_encoder; // empty when Config::on_frame is set
         std::optional<gpu::BufferReadback> m_readback;
 
         sg_pipeline m_capture_pipeline = {};

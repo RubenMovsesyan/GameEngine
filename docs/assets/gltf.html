@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>assets::loaders::loadGltf — GameEngine</title>
+<title>assets::loaders::decodeGltf — GameEngine</title>
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -46,12 +46,14 @@
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a class="here" href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a class="here" href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -67,98 +69,67 @@
 
 <main>
 
-<h1><code>assets::loaders::loadGltf</code></h1>
-<p class="lede">Parses a glTF/glb file with cgltf and returns a <code>GltfAsset</code> (models + lights). Registered as the <code>GltfAsset</code> loader by <a href="defaults.html">registerDefaultLoaders</a>. The only place in the engine that knows cgltf exists.</p>
+<h1><code>assets::loaders::decodeGltf</code></h1>
+<p class="lede">Reads a glTF/glb file into CPU data on a worker, then publishes its meshes, materials, textures and lights as separate assets. The only place that knows cgltf exists.</p>
 
 <h2>Role</h2>
-<p>
-  Parses the file, then walks each of the glTF scene's root nodes in turn — a glTF scene
-  is a <em>forest</em> of independent root nodes
-  (<code>cgltf_scene.nodes[]</code>), not one tree. Each root node's subtree is walked
-  into its own working <code>Model</code>, accumulating world transforms and collecting
-  mesh parts; any <code>Light</code> found anywhere in that subtree is appended to one
-  flat list shared across the whole file, independent of which root node it was under. A
-  root node whose subtree contains a mesh becomes one entry in the returned model list; a
-  root node with no mesh anywhere under it (a light-only node, in every test asset today)
-  ends up as an empty <code>Model</code> and is dropped rather than returned.
-</p>
+<p><code>decodeGltf</code> parses and converts; <code>uploadGltf</code> publishes the pieces and returns the <a href="../scene/model.html">scene::Model</a> that ties them together. Each piece is uploaded on its own under the frame budget.</p>
 
 <h2>Depends on / depended on by</h2>
-<p>
-  Depends on <code>scene::Model</code>, <code>graphics::primitives::scene::StandardMesh</code>/
-  <code>Vertex</code>/<code>Light</code>/
-  <a href="../graphics/material.html"><code>Material</code></a>/
-  <a href="../graphics/texture.html"><code>Texture</code></a>, <code>cgltf</code>
-  (vendored, single-header), and <code>stb_image</code> (vendored, single-header, image
-  decode only, via <a href="image.html"><code>decodeImage</code></a>). Normally reached through
-  <a href="asset_library.html"><code>AssetLibrary</code></a>: <code>load&lt;GltfAsset&gt;</code>
-  directly, or <code>load&lt;scene::Model&gt;</code> / <code>load&lt;std::vector&lt;Light&gt;&gt;</code>
-  through the default split loader. <code>graphics/</code> never depends on cgltf or stb_image.
-</p>
+<p>Registered by <a href="defaults.html">registerDefaultLoaders</a>. Uses <a href="image.html">decodeImage</a> for embedded images.</p>
 
 <h2>Public API</h2>
-<pre><code>// One Model per mesh-bearing scene root node; lights flat across the file.
-struct GltfAsset {
-    std::vector&lt;scene::Model&gt; models;
+<pre><code>// A parsed glTF file before anything touches the GPU. Meshes, materials and images appear
+// once each, however many nodes use them; the rest of the file refers to them by index.
+struct GltfData {
+    struct Image {
+        std::shared_ptr&lt;const std::vector&lt;u8&gt;&gt; encoded; // embedded (PNG/JPEG bytes), or
+        std::filesystem::path file;                     // external
+    };
+    struct Material {
+        std::string label;
+        std::optional&lt;usize&gt; base_color_image;
+        std::optional&lt;usize&gt; metallic_roughness_image;
+        Eigen::Vector4f base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+        f32 metallic_factor = 1.0f;
+        f32 roughness_factor = 1.0f;
+    };
+    struct Mesh {
+        std::string label;
+        graphics::primitives::scene::MeshData data;
+        Eigen::AlignedBox3f bounds;
+        usize material = 0;
+    };
+    struct Part {
+        usize mesh = 0;
+        Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
+        usize root = 0; // scene root node it hangs under
+    };
+
+    std::vector&lt;Image&gt; images;
+    std::vector&lt;Material&gt; materials;
+    std::vector&lt;Mesh&gt; meshes;
+    std::vector&lt;Part&gt; parts;
     std::vector&lt;graphics::primitives::scene::Light&gt; lights;
+    usize root_count = 0;
 };
 
-// Fatal on parse/buffer failure or unsupported content.
-GltfAsset loadGltf(const std::filesystem::path&amp; path);
+// Labels in a .gltf/.glb: Model &quot;&quot; (everything) and &quot;node/&lt;root&gt;&quot;; StandardMesh
+// &quot;mesh/&lt;mesh&gt;/&lt;primitive&gt;&quot;; scene::Material &quot;material/&lt;i&gt;&quot; or &quot;material/default&quot;; Texture
+// &quot;image/&lt;i&gt;/srgb&quot; or &quot;image/&lt;i&gt;/linear&quot; (embedded images); vector&lt;Light&gt; &quot;lights&quot;.
+Result&lt;GltfData&gt; decodeGltf(DecodeContext&amp; context);
+Result&lt;scene::Model&gt; uploadGltf(UploadContext&amp; context, GltfData&amp;&amp; gltf);
 
-// All root models&#x27; parts in one Model (copies share GPU buffers -- no re-upload).
-scene::Model mergeModels(const std::vector&lt;scene::Model&gt;&amp; models);</code></pre>
+Result&lt;graphics::primitives::scene::StandardMesh&gt; uploadMesh(UploadContext&amp; context, graphics::primitives::scene::MeshData&amp;&amp; mesh);</code></pre>
 
-<h2>What it does and doesn't support</h2>
+<h2>Worth knowing</h2>
 <ul>
-  <li>Triangle primitives only, indexed only — non-indexed or non-triangle primitives are a fatal error, not silently skipped.</li>
-  <li>Requires <code>POSITION</code>, <code>NORMAL</code>, and <code>TEXCOORD_0</code> on every primitive.</li>
-  <li>Node transforms: <code>cgltf_node_transform_local</code> fills a column-major <code>float[16]</code>, which matches <code>Eigen::Matrix4f</code>'s default storage directly — <code>Eigen::Map&lt;const Eigen::Matrix4f&gt;(local)</code> reads it with no conversion.</li>
-  <li>Light direction/position come from the owning node's accumulated world transform, not from the light itself — glTF stores punctual lights as node attachments, same as meshes. Direction is local <code>(0,0,-1)</code> transformed by the inverse-transpose of the node's 3×3 linear block, so a non-uniformly scaled light node still points true — the same fix <code>gbuffer.vert</code> now uses for mesh normals (see <a href="../graphics/mesh.html"><code>normalMatrix()</code></a>).</li>
-  <li>Each primitive gets a mesh-space AABB: if the <code>POSITION</code> accessor declares <code>min</code>/<code>max</code> (glTF requires it to, in practice), those two points are used directly; otherwise the vertex positions are scanned. It rides along into <a href="../scene/model.html"><code>ModelPart::local_bounds</code></a> for frustum culling.</li>
-  <li>
-    <strong>Full metallic-roughness materials</strong> — <code>loadMaterial()</code>
-    reads <code>base_color_texture</code>/<code>metallic_roughness_texture</code> plus
-    <code>base_color_factor</code>/<code>metallic_factor</code>/<code>roughness_factor</code>
-    off <code>cgltf_pbr_metallic_roughness</code> and builds a
-    <a href="../graphics/material.html"><code>Material</code></a>, called unconditionally
-    per primitive (a primitive with no <code>cgltf_material</code> gets glTF's own
-    defaults: both textures absent, factors <code>(1,1,1,1)</code>/<code>1.0</code>/<code>1.0</code>).
-    <code>occlusion_texture</code>/<code>normal_texture</code>/<code>emissive_*</code> still
-    aren't loaded — unrelated to what materials exist for right now (specular). No
-    animation/skinning, no cameras/lights defined outside <code>KHR_lights_punctual</code>.
-  </li>
-  <li>
-    <strong>Texture bytes, combined or separate.</strong> <code>resolveImageBytes()</code>
-    resolves a texture's raw compressed bytes three ways, always into one owned
-    <code>std::vector&lt;u8&gt;</code> regardless of source (required so the bytes
-    survive being moved into the background decode thread, past this function's own
-    return): <code>cgltf_image::buffer_view</code> set → combined/embedded in the
-    <code>.glb</code>, copied out of the buffer <code>cgltf_load_buffers</code> already
-    loaded; <code>uri</code> starting with <code>data:...base64,</code> → decoded via
-    cgltf's own <code>cgltf_load_buffer_base64()</code>, which needs the decoded size up
-    front (unlike buffers, images don't carry a declared byte length in the glTF JSON) —
-    computed from the base64 string length via the standard
-    <code>(len/4)*3 - padding</code> formula; plain <code>uri</code> → a separate file,
-    resolved against <code>gltf_path.parent_path()</code> after
-    <code>cgltf_decode_uri()</code>, read with <code>std::ifstream</code>.
-    <code>sandbox/model_test/test_assets/smile_cube.gltf</code> +
-    <code>smile_cube.bin</code> + <code>smile.jpg</code> is the one asset in the repo
-    exercising the separate-file path end to end. <a href="image.html"><code>decodeImage()</code></a> is the
-    plain <code>stb_image</code> decode step, split out from byte resolution so
-    <code>loadGltfTexture()</code> (base color, format <code>SRGBA8_UNORM</code>) and
-    <code>metallic_roughness_texture</code>'s load (format <code>RGBA8_UNORM</code> —
-    it's linear data, not color) both reuse it unchanged.
-  </li>
-  <li>
-    Decode (<code>stb_image</code>) and GPU upload happen inside the callable handed to
-    <code>Texture::loadAsyncThread()</code>, so they run on the detached background
-    thread, not here — byte resolution above is the only synchronous part of texture
-    loading in this function.
-  </li>
-  <li>Fatal (not silently degraded) on: parse/buffer-load failure, no default scene, unsupported primitive/light type, missing required attributes, undecodable texture image — matches the engine-wide convention of <code>RLOG(LL_FATAL, ...)</code> for unrecoverable errors. The texture-decode fatal can fire from the background thread; a process-wide exit is fine from any thread.</li>
-  <li><strong><code>mergeModels()</code></strong> concatenates every root model's parts into one <code>Model</code> for the default <code>scene::Model</code> split. Part copies share their GPU buffers and texture state, so nothing is re-uploaded.</li>
-  <li>Moved from <code>src/scene/gltf_loader.*</code> (where it returned <code>scene::LoadedGltf</code>) so every built-in loader lives under <code>src/assets/loaders/</code>.</li>
+  <li><strong>Nothing is duplicated.</strong> A mesh used by two nodes uploads once; an image used by two materials in the same colour space decodes once. External images are ordinary texture assets, so two glTF files sharing one share it.</li>
+  <li><strong>One image, two colour spaces.</strong> Base colour is sRGB, metallic-roughness is linear data; the label (<code>image/0/srgb</code>, <code>wood.png#linear</code>) keeps them apart.</li>
+  <li>A glTF scene is a forest: <code>node/&lt;i&gt;</code> is the model under root node <code>i</code>, the unlabelled model is all of them.</li>
+  <li>Missing normals are generated and missing UVs are zero. Non-triangle primitives are skipped with a warning. Draco, missing positions, indices past the vertices, and anything <code>cgltf_validate</code> rejects fail the file.</li>
+  <li>Lights aim down local &minus;Z; their direction goes through the inverse-transpose so non-uniform scale doesn&rsquo;t skew it.</li>
+  <li>The file bytes stay alive for the whole decode: a .glb&rsquo;s buffers point into them. External buffers are watched for hot reload too.</li>
 </ul>
 
 <footer>Source: <code>src/assets/loaders/gltf.hpp</code>, <code>src/assets/loaders/gltf.cpp</code></footer>

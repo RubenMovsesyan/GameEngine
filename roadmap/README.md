@@ -11,6 +11,7 @@ the gotchas, not a full spec.
 | 2 | Darwin / Metal backend — *rendering landed; readback + compute interop next* | — | [metal-backend.md](metal-backend.md) |
 | 3 | Compute ray tracer (CUDA + Metal) | 2 (Metal half), renderer plugin seam | [compute-ray-tracer.md](compute-ray-tracer.md) |
 | 4 | CUDA ↔ Vulkan image interop — *planned, deferred: the copy it saves is ~0.02 ms* | buffer interop (done) | [cuda-image-interop.md](cuda-image-interop.md) |
+| 5 | Asset cooking + streaming: BC7/KTX2 textures, mip streaming, pack files, sub-allocated GPU memory in the sokol fork (one `vkAllocateMemory` per buffer/texture; freeing costs ~50 µs each) — *handles, scopes, budgets, hot reload, non-blocking uploads landed* | — | — |
 
 Cross-cutting: the `graphics::Renderer` concept + `graphics::Presenter` (landed
 in `renderer-plugin-seam`) mean 1a and 3 are new renderer types in their own

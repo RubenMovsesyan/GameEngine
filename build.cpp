@@ -4,21 +4,26 @@
 
 #include <cstdlib>
 #include <map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-const std::string BUILD_DIR = ".build";
-
 int main(int argc, char** argv) {
 	initLog(4096);
-	Build build(BUILD_DIR, "clang++", argc, argv);
+	// GAMEENGINE_SANITIZE=1: AddressSanitizer + UBSan, into .build-asan. GAMEENGINE_SANITIZE=thread:
+	// ThreadSanitizer, into .build-tsan. Separate directories, so switching rebuilds nothing.
+	const char* sanitize_env = std::getenv("GAMEENGINE_SANITIZE");
+	const bool tsan = sanitize_env != nullptr && std::string_view(sanitize_env) == "thread";
+	const std::string sanitize = sanitize_env == nullptr ? "" : tsan ? "-fsanitize=thread" : "-fsanitize=address,undefined";
+	const std::string build_dir = sanitize_env == nullptr ? ".build" : tsan ? ".build-tsan" : ".build-asan";
+	Build build(build_dir, "clang++", argc, argv);
 
     // Interop is optional; sandbox kernels still use nvcc. The Metal build has no CUDA path.
     const bool metal = gameengine::GameEngine::metal;
     const auto toolkit = metal ? std::nullopt : buildcpp::cuda::find();
     const bool cuda = toolkit.has_value();
     const std::string cuda_dir = toolkit ? toolkit->root.string() : "";
-    auto engine_build = build.component<gameengine::GameEngine>({.root = ".", .options = {.cuda = toolkit}});
+    auto engine_build = build.component<gameengine::GameEngine>({.root = ".", .options = {.cuda = toolkit, .optimize = std::getenv("GAMEENGINE_DEBUG") == nullptr, .sanitize = sanitize}});
     BuildGroup& engine = engine_build.group;
 
 	// Each CUDA sandbox's kernels: nvcc compiles them to PTX that the sandbox JIT-loads at
@@ -32,7 +37,7 @@ int main(int argc, char** argv) {
 	};
 	std::map<std::string, Task*> cuda_ptx_task; // sandbox dir -> its nvcc task (absent if up to date)
 	if (cuda) {
-	    Command mkdir_cuda({"mkdir", "-p", ".build/cuda"});
+	    Command mkdir_cuda({"mkdir", "-p", ".build/cuda"}); // the sandboxes load PTX from here in every build
 	    mkdir_cuda.exec();
 	    for (const auto& [cuda_src, sandbox_dir] : cuda_kernels) {
 	        const std::string cuda_ptx =
@@ -53,9 +58,12 @@ int main(int argc, char** argv) {
 	std::vector<std::string> sandbox_mains = {
 	    "sandbox/model_test/model_test.cpp",
 	    "sandbox/point_test/point_test.cpp",
+	    "sandbox/asset_test/asset_test.cpp",
+	    "sandbox/asset_stress/asset_stress.cpp",
 	};
 	if (!metal) {
 	    sandbox_mains.push_back("sandbox/recorder_test/recorder_test.cpp");
+	    sandbox_mains.push_back("sandbox/render_test/render_test.cpp"); // captures through Recorder
 	}
 	if (cuda) {
 	    sandbox_mains.push_back("sandbox/cuda_points_test/cuda_points_test.cpp");

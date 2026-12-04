@@ -7,3 +7,6 @@ compile_commands.json
 # Test assets under sandbox/*/test_assets/ -- keep the directory, not its contents.
 sandbox/*/test_assets/*
 !sandbox/*/test_assets/.gitkeep
+.build-asan/
+.build-tsan/
+.perf/

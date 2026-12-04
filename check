@@ -1,0 +1,153 @@
+#!/bin/sh
+# One command that says whether a change still works, and whether it got faster or slower.
+#
+#   ./check              build, asset_test, and asset_test again under ASan + UBSan and under
+#                        ThreadSanitizer (no window; TSan can't run the GPU tests: NVIDIA's
+#                        driver threads crash inside its allocator)
+#   ./check gpu          + render_test (image vs. golden) and asset_stress, normal and ASan
+#   ./check perf --save  keep the current build as the perf reference (.perf/, not in git):
+#                        run it before a change
+#   ./check perf         benchmark the current build against that reference: asset_stress with
+#                        vsync off, the two alternating run by run; non-zero if anything got worse
+#
+# Options for perf: --runs N (default 5; each metric is the median over runs).
+# Exits non-zero on the first failure. See docs/index.html ("Checking a change").
+set -e
+cd "$(dirname "$0")"
+
+MODE=${1:-quick}
+[ $# -gt 0 ] && shift
+
+[ -x ./build ] || clang++ -std=c++23 build.cpp -o build
+JOBS=$(getconf _NPROCESSORS_ONLN)
+BIN=.build/bin/sandbox
+ASAN_BIN=.build-asan/bin/sandbox
+TSAN_BIN=.build-tsan/bin/sandbox
+
+step() { printf '\n== %s\n' "$*"; }
+# Runs a sandbox; prints only its own output (sokol's log lines start with '['), and stops the
+# check if it fails. quiet_run prints the output only on failure.
+run() {
+	log=$(mktemp)
+	if "$@" >"$log" 2>&1; then status=0; else status=$?; fi
+	grep -v -e '^\[' -e 'DPI_FAILED' -e '^$' "$log" || true
+	rm -f "$log"
+	if [ "$status" -ne 0 ]; then
+		echo "FAILED ($status): $*"
+		exit "$status"
+	fi
+}
+quiet_run() {
+	log=$(mktemp)
+	if "$@" >"$log" 2>&1; then status=0; else status=$?; fi
+	if [ "$status" -ne 0 ]; then
+		grep -v -e '^\[' -e 'DPI_FAILED' -e '^$' "$log" || true
+		echo "FAILED ($status): $*"
+		rm -f "$log"
+		exit "$status"
+	fi
+	rm -f "$log"
+}
+
+build_all() {
+	step "build"
+	./build -j "$JOBS"
+	step "build (ASan + UBSan, .build-asan)"
+	GAMEENGINE_SANITIZE=1 ./build -j "$JOBS"
+	step "build (ThreadSanitizer, .build-tsan)"
+	GAMEENGINE_SANITIZE=thread ./build -j "$JOBS"
+}
+
+quick() {
+	build_all
+	step "asset_test"
+	run "$BIN/asset_test"
+	step "asset_test (ASan + UBSan)"
+	run "$ASAN_BIN/asset_test"
+	# The empty DEBUGINFOD_URLS keeps the symbolizer from looking debug info up online.
+	step "asset_test (ThreadSanitizer)"
+	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 "$TSAN_BIN/asset_test"
+}
+
+gpu() {
+	# GPU drivers and dbus leak at exit in ways LeakSanitizer can't suppress by name, so the
+	# windowed tests run ASan without leak checks; asset_test above keeps them.
+	if [ -x "$BIN/render_test" ]; then
+		step "render_test"
+		run "$BIN/render_test"
+		step "render_test (ASan + UBSan)"
+		run env ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/render_test"
+	else
+		step "render_test: not built on this platform (needs gpu::BufferReadback), skipped"
+	fi
+	step "asset_stress: 200 models, 256px"
+	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2
+	step "asset_stress: 200 models, 256px, Threading::OwnThread"
+	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2 --threading own
+	step "asset_stress: 40 models, 1024px"
+	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 40 --texture 1024 --levels 2
+	step "asset_stress (ASan + UBSan)"
+	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2
+	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2 --threading own
+}
+
+perf() {
+	SAVE=0
+	RUNS=5
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--save) SAVE=1 ;;
+			--runs) RUNS=$2; shift ;;
+			*) echo "unknown option: $1"; exit 2 ;;
+		esac
+		shift
+	done
+
+	step "build"
+	./build -j "$JOBS"
+	REF=.perf/reference
+	if [ "$SAVE" -eq 1 ]; then
+		mkdir -p "$REF"
+		cp "$BIN/asset_stress" "$REF/asset_stress"
+		{ git rev-parse --short HEAD; git status --porcelain --ignore-submodules=none | wc -l | sed 's/$/ files changed/'; date; } >"$REF/info"
+		step "saved the current build as the perf reference ($REF)"
+		cat "$REF/info"
+		return
+	fi
+	if [ ! -x "$REF/asset_stress" ]; then
+		echo "no perf reference yet: run ./check perf --save on the code to compare against, then change it"
+		exit 1
+	fi
+
+	# Reference and current binaries alternate, run by run, so both see the same machine state
+	# (GPU clocks, display, background load drift by 2x over minutes on a desktop).
+	OUT=.perf/runs
+	rm -rf "$OUT"
+	mkdir -p "$OUT/reference" "$OUT/current"
+	i=1
+	while [ "$i" -le "$RUNS" ]; do
+		# name and asset_stress arguments
+		for bench in "many_small --models 1000 --texture 256 --levels 2" \
+		             "large_textures --models 200 --texture 1024 --levels 2"; do
+			name=${bench%% *}
+			args=${bench#* }
+			step "$name, run $i of $RUNS"
+			# shellcheck disable=SC2086 # args is a word list
+			quiet_run env GAMEENGINE_VSYNC=0 "$REF/asset_stress" $args --json "$OUT/reference/$name.$i.json"
+			# shellcheck disable=SC2086
+			quiet_run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" $args --json "$OUT/current/$name.$i.json"
+		done
+		i=$((i + 1))
+	done
+
+	step "current build vs. reference ($(head -1 "$REF/info"), saved $(tail -1 "$REF/info"))"
+	python3 tools/perf_compare.py "$OUT/reference" "$OUT/current"
+}
+
+case "$MODE" in
+	quick) quick ;;
+	gpu) quick; gpu ;;
+	perf) perf "$@" ;;
+	*) echo "usage: ./check [gpu | perf [--save] [--runs N]]"; exit 2 ;;
+esac
+printf '\nall checks passed\n'

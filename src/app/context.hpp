@@ -24,6 +24,19 @@ namespace app {
 // drive CUDA / other GPU compute.
 class Context {
     public:
+        // sokol_gfx resource pools. Fixed for the run; 65535 is sokol's ceiling for each.
+        struct GpuLimits {
+                int buffers = 16384; // two per mesh
+                int images = 8192;
+                int views = 16384; // one per texture, more per render target
+                int samplers = 64;
+                // Vulkan: per-frame staging for uploads (two of these, host memory). New
+                // buffers and textures whose data fits in what's left this frame upload
+                // without waiting for the GPU; larger ones still wait. Keep it at least as
+                // large as assets::LibraryConfig::upload_bytes.
+                int upload_staging_mb = 64;
+        };
+
         struct Config {
                 int width = 1280;
                 int height = 720;
@@ -33,6 +46,19 @@ class Context {
                 // a guarantee: Hyprland floats the window at that size but still honours an
                 // explicit X11 resize request. See docs/app/application.html.
                 bool resizable = true;
+                GpuLimits gpu = {};
+                // false presents immediately (tearing) -- for benchmarks, where vsync would
+                // cap every frame at the display's refresh. GAMEENGINE_VSYNC=0/1 overrides.
+                bool vsync = true;
+                // Vulkan only: load VK_LAYER_KHRONOS_validation. Several times slower per
+                // frame and per upload, so it defaults on only in GAMEENGINE_DEBUG (-O0)
+                // builds; GAMEENGINE_VK_VALIDATION=0/1 overrides. Warns and continues when
+                // the layer isn't installed.
+#if defined(GAMEENGINE_VK_VALIDATION_DEFAULT)
+                bool vulkan_validation = true;
+#else
+                bool vulkan_validation = false;
+#endif
         };
 
         ~Context();

@@ -20,6 +20,12 @@ struct GameEngine {
 
         struct Options {
                 std::optional<buildcpp::cuda::Toolkit> cuda;
+                // Asserts and sokol's own checks stay on either way. false (-O0) also turns the
+                // Vulkan validation layer on by default (app::Context::Config::vulkan_validation).
+                bool optimize = true;
+                // Compile and link flags: "-fsanitize=address,undefined" (ASan + UBSan) or
+                // "-fsanitize=thread" (TSan). Empty = none.
+                std::string sanitize;
         };
         struct Exports {
                 BuildGroup& group;
@@ -30,6 +36,18 @@ struct GameEngine {
             std::filesystem::create_directories(component.buildDir() / "shaders");
             BuildGroup& engine = component.addGroup();
             engine.addCompileFlag("-std=c++23");
+            if (options.optimize) {
+                engine.addCompileFlag("-O2");
+            } else {
+                engine.addCompileFlag("-DGAMEENGINE_VK_VALIDATION_DEFAULT");
+            }
+            engine.addCompileFlag("-g");
+            if (!options.sanitize.empty()) {
+                for (const std::string& flag : {options.sanitize, std::string("-fno-omit-frame-pointer")}) {
+                    engine.addCompileFlag(flag);
+                    engine.addLinkFlag(flag);
+                }
+            }
             engine.addLinkFlag("-std=c++23");
 
             engine.addInclude(Include<Direct>(component.source("external/sokol")));
@@ -102,7 +120,6 @@ struct GameEngine {
                 "src/graphics/primitives/scene/light.cpp",
                 "src/graphics/primitives/scene/mesh.cpp",
                 "src/graphics/primitives/scene/texture.cpp",
-                "src/graphics/primitives/scene/material.cpp",
 
                 "src/graphics/primitives/pass/shadow.cpp",
                 "src/graphics/primitives/pass/light_manager.cpp",
@@ -118,8 +135,10 @@ struct GameEngine {
                 "src/graphics/presenter.cpp",
 
                 "src/scene/model.cpp",
+                "src/scene/draw.cpp",
 
                 "src/assets/asset_library.cpp",
+                "src/assets/job_pool.cpp",
                 "src/assets/loaders/defaults.cpp",
                 "src/assets/loaders/gltf.cpp",
                 "src/assets/loaders/image.cpp",

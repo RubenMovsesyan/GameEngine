@@ -34,12 +34,14 @@
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -61,7 +63,7 @@
 <h2>Role</h2>
 <p>
   The whole "graphics engine" side of the frame loop that is <em>not</em> a renderer.
-  <code>present()</code> drains pending texture uploads, asks the renderer for this
+  <code>present()</code> asks the renderer for this
   frame's finished image at the current window size, opens the swapchain pass, blits
   that image across it with the <code>present</code> shader (a plain copy &mdash; no
   tonemap, no gamma), runs the app's overlay callback on top inside the same pass, and
@@ -74,9 +76,7 @@
 <p>
   Depends on the <a href="renderer.html"><code>Renderer</code></a> concept (its
   <code>present</code> is constrained by it), on
-  <a href="fullscreen_pass.html"><code>FullscreenPass</code></a> for the blit, on
-  <a href="texture.html"><code>Texture</code></a> for <code>drainUploads()</code>, and
-  on <code>sokol_app</code>/<code>sokol_glue</code> for the window size and swapchain.
+  <a href="fullscreen_pass.html"><code>FullscreenPass</code></a> for the blit, on and on <code>sokol_app</code>/<code>sokol_glue</code> for the window size and swapchain.
   Constructed and driven by the application layer &mdash; see
   <code>sandbox/model_test/model_test.cpp</code>, which calls
   <code>presenter.present(renderer, overlayLambda)</code> once per frame.
@@ -89,13 +89,11 @@
     template &lt;Renderer R&gt;
     void present(R&amp; renderer, const std::function&lt;void()&gt;&amp; overlay = {});
 
-    // The two halves of present(), for a caller that renders the image itself
-    // (graphics::Recorder): beginFrame() before rendering, then presentImage().
-    void beginFrame();
+    // present() for a caller that renders the image itself (graphics::Recorder).
     void presentImage(sg_view image, const std::function&lt;void()&gt;&amp; overlay = {});
 };</code></pre>
 <p>
-  <a href="recorder.html"><code>Recorder</code></a> uses the two halves: it renders at the
+  <a href="recorder.html"><code>Recorder</code></a> uses <code>presentImage()</code>: it renders at the
   video's size, captures the image, then hands it to <code>presentImage()</code>, which scales
   it to the window.
 </p>
@@ -103,10 +101,10 @@
 <h2>Worth knowing</h2>
 <ul>
   <li>
-    <strong>It owns the frame boundary.</strong> <code>Texture::drainUploads()</code>,
+    <strong>It owns the frame boundary.</strong>
     <code>sglue_swapchain()</code> and <code>sg_commit()</code> are called here and
-    nowhere else. A renderer's <code>render()</code> must not commit; if you ever run a
-    renderer without a Presenter you have to drain uploads yourself.
+    nowhere else. A renderer's <code>render()</code> must not commit. Asset
+    uploads are separate: call <a href="../assets/asset_library.html"><code>AssetLibrary::update()</code></a> each frame.
   </li>
   <li>
     <strong>One extra fullscreen blit per frame.</strong> The renderer writes an LDR
@@ -116,7 +114,7 @@
   </li>
   <li>
     <code>present()</code> is a template so the concept can constrain it, but the
-    non-template guts (<code>beginFrame</code>, <code>presentImage</code>, the size
+    non-template guts (<code>presentImage</code>, the size
     accessors) live in <code>presenter.cpp</code> &mdash; so the generated
     <code>engine.glsl.h</code> stays out of the header and out of every translation unit
     that merely includes <code>presenter.hpp</code>.

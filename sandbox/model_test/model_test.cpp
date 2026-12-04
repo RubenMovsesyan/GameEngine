@@ -11,6 +11,7 @@
 #include <graphics/presenter.hpp>
 #include <assets/asset_library.hpp>
 #include <assets/loaders/defaults.hpp>
+#include <scene/draw.hpp>
 #include <scene/model.hpp>
 
 #include <imgui.h>
@@ -21,9 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <memory>
 #include <optional>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -49,19 +48,21 @@ struct Sandbox {
         std::optional<graphics::primitives::scene::Camera> camera;
 
         // Loaded once, shared: the grid and the standalone copy both draw this one Model.
-        assets::AssetLibrary assets;
-        std::shared_ptr<const scene::Model> model;
-        std::shared_ptr<const std::vector<graphics::primitives::scene::Light>> scene_lights; // keeps LightManager's pointers alive
+        assets::AssetLibrary assets{{.hot_reload = true}}; // save the .glb again and it updates live
+        assets::AssetHandle<scene::Model> model;
+        assets::AssetHandle<std::vector<graphics::primitives::scene::Light>> light_set;
+        u32 model_version = 0; // what the grid was built from; changes on reload
+        u32 light_version = 0;
+        std::vector<graphics::primitives::scene::Light> scene_lights; // LightManager points into this
 
         // Grid: per-part InstancedMesh sharing the Model's GPU geometry, 10x10 instances.
         struct GridPart {
                 graphics::primitives::scene::InstancedMesh mesh;
-                const scene::ModelPart* part;
+                scene::ModelPart part;
         };
         std::vector<GridPart> grid;
 
         // Culling-test copy, +10 Y: the same Model, placed by this sandbox (not by the asset).
-        std::shared_ptr<const scene::Model> standalone;
         Eigen::Matrix4f standalone_placement = Eigen::Matrix4f::Identity();
 
         // F5 snapshots the camera's frustum corners here for debug-draw. Drawing the LIVE
@@ -115,15 +116,32 @@ Sandbox::Sandbox(app::Context& app) {
 
     assets::loaders::registerDefaultLoaders(sandbox.assets);
     sandbox.model = sandbox.assets.load<scene::Model>(sandbox.model_path);
-    sandbox.scene_lights = sandbox.assets.load<std::vector<graphics::primitives::scene::Light>>(sandbox.model_path); // split: no re-parse
-    RLOG(LL_INFO, "assets: %u part(s), %zu light(s), %zu cached asset(s)", sandbox.model->partCount(), sandbox.scene_lights->size(),
-         sandbox.assets.size());
+    // A label names something inside the file; the file is still only read once.
+    sandbox.light_set = sandbox.assets.load<std::vector<graphics::primitives::scene::Light>>(assets::AssetPath{sandbox.model_path, "lights"});
+    sandbox.standalone_placement(1, 3) = 10.0f;
 
-    // 10x10 grid on the XZ plane: instanced views over the shared geometry; the Model is untouched.
-    for (const scene::ModelPart& part : sandbox.model->parts()) {
-        Sandbox::GridPart grid_part{
-            graphics::primitives::scene::InstancedMesh::fromStandard(std::get<graphics::primitives::scene::StandardMesh>(part.mesh)), &part
-        };
+    sandbox.renderer->setSkybox(graphics::primitives::scene::Skybox{}); // calibrated default gradient sky
+
+    const f32 aspect = static_cast<f32>(app.width()) / static_cast<f32>(app.height());
+    sandbox.camera.emplace(1.0472f, aspect, 0.1f, 100.0f, Eigen::Vector3f{0.0f, 0.0f, 3.0f}, Eigen::Vector3f{0.0f, 0.0f, -1.0f}, kWorldUp);
+
+    sandbox.last_time = std::chrono::steady_clock::now();
+}
+
+// 10x10 grid on the XZ plane, once the model's meshes are up and again after a reload.
+void buildGrid(Sandbox& sandbox) {
+    const assets::AssetRef<scene::Model> model = sandbox.assets.tryGet(sandbox.model);
+    if (!model || sandbox.assets.version(sandbox.model) == sandbox.model_version) {
+        return;
+    }
+    const auto uploaded = [&](const scene::ModelPart& part) { return static_cast<bool>(sandbox.assets.get(part.mesh)); };
+    if (!std::ranges::all_of(model->parts, uploaded)) {
+        return;
+    }
+    sandbox.model_version = sandbox.assets.version(sandbox.model);
+    sandbox.grid.clear();
+    for (const scene::ModelPart& part : model->parts) {
+        Sandbox::GridPart grid_part{graphics::primitives::scene::InstancedMesh::fromStandard(*sandbox.assets.get(part.mesh)), part};
         for (u32 x = 0; x < kGridSize; x++) {
             for (u32 z = 0; z < kGridSize; z++) {
                 Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
@@ -132,28 +150,29 @@ Sandbox::Sandbox(app::Context& app) {
                 grid_part.mesh.addInstance(transform);
             }
         }
-        grid_part.mesh.uploadIfDirty(); // must run before the frame loop -- see Renderer docs
+        grid_part.mesh.uploadIfDirty(); // must run before the frame's passes -- see Renderer docs
         sandbox.grid.push_back(std::move(grid_part));
     }
+    RLOG(LL_INFO, "model: %zu part(s), version %u", model->parts.size(), sandbox.model_version);
+}
 
-    // Second load of the same path: a cache hit returning the very same object.
-    sandbox.standalone = sandbox.assets.load<scene::Model>(sandbox.model_path);
-    RLOG(LL_INFO, "assets: second load<Model> shares the first: %s", sandbox.standalone == sandbox.model ? "yes" : "NO");
-    sandbox.standalone_placement(1, 3) = 10.0f;
-
+void buildLights(Sandbox& sandbox) {
+    if (!sandbox.lights) {
+        sandbox.lights.emplace();
+        sandbox.lights->build();
+    }
+    const assets::AssetRef<std::vector<graphics::primitives::scene::Light>> lights = sandbox.assets.tryGet(sandbox.light_set);
+    if (!lights || sandbox.assets.version(sandbox.light_set) == sandbox.light_version) {
+        return;
+    }
+    sandbox.light_version = sandbox.assets.version(sandbox.light_set);
+    sandbox.scene_lights = *lights;
     sandbox.lights.emplace();
-    for (const graphics::primitives::scene::Light& light : *sandbox.scene_lights) {
-        RLOG(LL_DEBUG, "Added light: " + light.display());
+    for (const graphics::primitives::scene::Light& light : sandbox.scene_lights) {
         sandbox.lights->add(light);
     }
     sandbox.lights->build();
-
-    sandbox.renderer->setSkybox(graphics::primitives::scene::Skybox{}); // calibrated default gradient sky
-
-    const f32 aspect = static_cast<f32>(app.width()) / static_cast<f32>(app.height());
-    sandbox.camera.emplace(1.0472f, aspect, 0.1f, 100.0f, Eigen::Vector3f{0.0f, 0.0f, 3.0f}, Eigen::Vector3f{0.0f, 0.0f, -1.0f}, kWorldUp);
-
-    sandbox.last_time = std::chrono::steady_clock::now();
+    RLOG(LL_INFO, "model: %zu light(s)", sandbox.scene_lights.size());
 }
 
 void flyCamera(app::Context& app, Sandbox& sandbox, f32 dt) {
@@ -194,24 +213,16 @@ void flyCamera(app::Context& app, Sandbox& sandbox, f32 dt) {
     }
 }
 
-// Culls and submits every part of `model` placed at `placement`. This loop -- not Camera or
-// Model -- ties a model to a camera for one frame; the Model itself carries no placement here.
-void submitModel(graphics::renderers::DeferredRenderer& renderer, const scene::Model& model, const Eigen::Matrix4f& placement,
-                 const graphics::primitives::scene::Frustum& frustum) {
-    for (const scene::ModelPart& part : model.parts()) {
-        const Eigen::Matrix4f world_matrix = placement * part.transform;
-        const Eigen::AlignedBox3f world_bounds = scene::worldBounds(world_matrix, part.local_bounds);
-        const bool camera_visible = frustum.intersects(world_bounds); // culled parts still cast shadows
-        std::visit([&](const auto& mesh) { renderer.submit(mesh, part.material, world_matrix, world_bounds, camera_visible); }, part.mesh);
-    }
-}
-
 void Sandbox::frame(app::Context& app) {
     Sandbox& sandbox = *this;
 
     const auto now = std::chrono::steady_clock::now();
     const f32 dt = std::chrono::duration<f32>(now - sandbox.last_time).count();
     sandbox.last_time = now;
+
+    sandbox.assets.update(); // before drawing: the only place assets appear or disappear
+    buildGrid(sandbox);
+    buildLights(sandbox);
 
     // The window is resizable, so keep the projection matching the framebuffer.
     if (app.height() > 0) {
@@ -252,15 +263,21 @@ void Sandbox::frame(app::Context& app) {
     renderer.setLights(*sandbox.lights);
 
     const graphics::primitives::scene::Frustum& frustum = sandbox.camera->frustum();
-    for (const Sandbox::GridPart& g : sandbox.grid) {
+    for (Sandbox::GridPart& g : sandbox.grid) {
+        if (const assets::AssetRef<graphics::primitives::scene::StandardMesh> mesh = sandbox.assets.get(g.part.mesh)) {
+            g.mesh.setGeometry(*mesh); // follows a reload
+        }
         // Never culled: per-instance bounds aren't tracked, so one part's AABB can't stand in for the grid.
-        renderer.submit(g.mesh, g.part->material, g.part->transform, scene::worldBounds(g.part->transform, g.part->local_bounds), true);
+        renderer.submit(
+            g.mesh, scene::resolve(sandbox.assets, g.part.material), g.part.transform, scene::worldBounds(g.part.transform, g.part.local_bounds), true
+        );
     }
-    submitModel(renderer, *sandbox.standalone, sandbox.standalone_placement, frustum);
+    scene::submitModel(renderer, sandbox.assets, sandbox.model, sandbox.standalone_placement, frustum);
 
     // Example calls -- establishes the pattern later features (shadow cascades, light
     // ranges) can copy. No-op unless F3 has turned debug draw on.
-    for (const scene::ModelPart& part : sandbox.standalone->parts()) {
+    for (const Sandbox::GridPart& g : sandbox.grid) {
+        const scene::ModelPart& part = g.part;
         const Eigen::Matrix4f world_matrix = sandbox.standalone_placement * part.transform;
         renderer.debugDraw().aabb(scene::worldBounds(world_matrix, part.local_bounds), Eigen::Vector4f(1.0f, 0.2f, 0.2f, 1.0f));
     }
@@ -283,6 +300,10 @@ void Sandbox::frame(app::Context& app) {
                     renderer.setShadowMapDebugEnabled(shadow_debug);
                 }
 
+                const assets::LibraryStats stats = sandbox.assets.stats();
+                ImGui::Text("Assets: %zu resident, %.1f MB, %zu loading", stats.resident_assets, static_cast<f64>(stats.resident_bytes) / 1e6,
+                            stats.loading + stats.uploading);
+
                 int layer = static_cast<int>(renderer.shadowMapDebugLayer());
                 if (ImGui::SliderInt("Cascade Layer (F2)", &layer, 0, 3)) {
                     renderer.setShadowMapDebugLayer(static_cast<u32>(layer));
@@ -298,9 +319,6 @@ Sandbox::~Sandbox() {
     Sandbox& sandbox = *this;
 
     sandbox.grid.clear();
-    sandbox.model.reset();
-    sandbox.standalone.reset();
-    sandbox.scene_lights.reset();
     sandbox.assets.clear();
     sandbox.lights.reset();
     sandbox.presenter.reset();

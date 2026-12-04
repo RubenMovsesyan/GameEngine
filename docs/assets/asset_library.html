@@ -46,12 +46,14 @@
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a class="here" href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -68,105 +70,325 @@
 <main>
 
 <h1><code>assets::AssetLibrary</code></h1>
-<p class="lede">Load a file once, share it everywhere. A cache of loaded assets of any type, keyed by (type, canonical path), with loaders registered per type at runtime.</p>
+<p class="lede">Every asset in the game, addressed by 8-byte handles. Loads in the background, uploads under a per-frame budget, keeps only what something needs, and reloads files as you save them.</p>
 
 <h2>Role</h2>
-<p>
-  Before this, every sandbox called its loader directly and kept the result in its own
-  variables; drawing a model twice meant loading the file twice. Now
-  <code>load&lt;T&gt;(path)</code> returns a shared pointer to the one cached instance, and a
-  second call with the same path (in any spelling — <code>./cube.glb</code>,
-  <code>/abs/dir/../cube.glb</code>) returns that same pointer.
-</p>
+<p>Loading never blocks and never fails at the call: <code>load()</code> returns a handle straight away and the asset turns up later. The same code serves a small game (load a level behind a progress bar) and a large one (stream by priority) &mdash; only <code>LibraryConfig</code> and the <code>Scope</code>s differ.</p>
 <pre><code>assets::AssetLibrary assets;
 assets::loaders::registerDefaultLoaders(assets);
 
-auto cube   = assets.load&lt;scene::Model&gt;("res/cube.glb");                // parses the glb
-auto again  = assets.load&lt;scene::Model&gt;("res/cube.glb");                // same pointer
-auto lights = assets.load&lt;std::vector&lt;Light&gt;&gt;("res/cube.glb");         // cache hit, no re-parse
-auto tex    = assets.load&lt;Texture&gt;("res/smile.jpg");
+// A level owns a Scope. Dropping it makes its assets evictable.
+assets::Scope level = assets.createScope();
+auto car = level.load&lt;scene::Model&gt;("res/car.glb");
+auto body = level.load&lt;StandardMesh&gt;("res/car.glb#mesh/0/0"); // one thing inside a file
 
-// A custom asset type: register a loader once, then load&lt;T&gt; works for it.
-assets.setLoader&lt;Heightmap&gt;([](const std::filesystem::path&amp; p) { return Heightmap::fromFile(p); });</code></pre>
+level.wait();                       // low demand: block behind a loading screen, or
+draw(level.progress().fraction());  // high demand: keep drawing while it streams
+
+// Every frame, before drawing:
+assets.update();
+if (const assets::AssetRef&lt;scene::Model&gt; model = assets.get(car)) { ... } // read-locked in here</code></pre>
+<p>An asset goes through these states:</p>
+<svg viewBox="0 0 760 150" width="100%" role="img" aria-label="Asset states" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace, monospace" font-size="13">
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#8b90a0"/></marker></defs>
+  <g fill="#1b1e26" stroke="#2b2f3a"><rect x="10" y="30" width="120" height="38" rx="5"/><rect x="200" y="30" width="120" height="38" rx="5"/><rect x="390" y="30" width="120" height="38" rx="5"/><rect x="600" y="30" width="120" height="38" rx="5"/><rect x="295" y="105" width="120" height="38" rx="5"/></g>
+  <g fill="#d8dae0" text-anchor="middle"><text x="70" y="54">Unloaded</text><text x="260" y="54">Loading</text><text x="450" y="54">Uploading</text><text x="660" y="54">Ready</text><text x="355" y="129">Failed</text></g>
+  <g stroke="#8b90a0" fill="none" marker-end="url(#a)"><path d="M130 49H197"/><path d="M320 49H387"/><path d="M510 49H597"/><path d="M270 68L320 103"/><path d="M440 68L390 103"/><path d="M660 30C660 4 70 4 70 28"/></g>
+  <g fill="#8b90a0" text-anchor="middle" font-size="11"><text x="163" y="43">retained</text><text x="353" y="43">decoded</text><text x="553" y="43">budget</text><text x="365" y="20">evicted</text></g>
+</svg>
 
 <h2>Depends on / depended on by</h2>
-<p>
-  Header-only templates over the standard library plus <code>rlog</code>; knows no asset
-  type itself. Built-in loaders live in <code>src/assets/loaders/</code> and are registered by
-  <a href="defaults.html"><code>registerDefaultLoaders()</code></a>. Used by
-  <code>sandbox/model_test</code>.
-</p>
+<p>The core knows no asset type, no graphics and no sokol, so <code>sandbox/asset_test</code> runs it headless. Uses <a href="job_pool.html">JobPool</a>. Concrete loaders live in <code>src/assets/loaders/</code>; <a href="../scene/model.html">scene::Model</a> and <a href="../scene/draw.html">submitModel</a> consume handles.</p>
 
 <h2>Public API</h2>
-<pre><code>class AssetLibrary {
-    public:
-        template &lt;typename T&gt;
-        using Loader = std::function&lt;T(const std::filesystem::path&amp;)&gt;;
+<pre><code>template &lt;typename T&gt;
+struct AssetHandle {
+        u32 index = 0;
+        u32 generation = 0; // 0 = null
 
-        AssetLibrary() = default;
-        // Split producers capture `this`: pinned in place.
+        explicit operator bool() const { return generation != 0; }
+        bool operator==(const AssetHandle&amp;) const = default;
+};</code></pre>
+<pre><code>// Where the library&#x27;s bookkeeping runs: collecting finished decodes, choosing what to evict,
+// checking files for hot reload. GPU uploads and frees stay on the frame thread either way.
+enum class Threading : u8 {
+    // All of it inside update(). No extra thread: for games with few assets, where a second
+    // thread would only wake up to find nothing to do.
+    FrameThread,
+    // A library thread of its own, asleep until there is work. update() then only uploads and
+    // frees GPU objects. For games that stream many assets.
+    OwnThread,
+};
+
+// Fixed at construction: threading, worker_threads. The rest can change with setConfig().
+struct LibraryConfig {
+        Threading threading = Threading::FrameThread;
+        u32 worker_threads = 0; // 0 = pick from the core count
+        // Per-update() upload allowance. At least one upload always runs.
+        f32 upload_ms = 2.0f;
+        usize upload_bytes = usize{32} &lt;&lt; 20;
+        // Unreferenced assets stay cached until resident bytes exceed this; 0 = evict at once.
+        usize memory_budget = usize{512} &lt;&lt; 20;
+        // Per-update() eviction allowance: freeing a whole level in one frame is a visible hitch.
+        // Both limits apply. The count matters most: on Vulkan each GPU buffer or image is its
+        // own allocation, freed at sokol&#x27;s commit for ~50 us each (NVIDIA), whatever its size.
+        usize evict_bytes = usize{64} &lt;&lt; 20;
+        u32 evict_assets = 64;
+        // Workers pause while this much decoded data is waiting to upload.
+        usize decoded_budget = usize{256} &lt;&lt; 20;
+        bool hot_reload = false;
+        f32 hot_reload_interval = 0.5f; // seconds between file checks
+};
+
+struct LibraryStats {
+        usize resident_bytes = 0;
+        usize resident_assets = 0;
+        usize evictable_bytes = 0; // resident, but in no Scope
+        usize loading = 0;
+        usize uploading = 0;
+        usize failed = 0;
+        usize decoded_bytes_waiting = 0;
+        usize pending_uploads = 0;
+        usize uploads_last_update = 0;
+        usize uploaded_bytes_last_update = 0;
+        f32 upload_ms_last_update = 0.0f;
+        u64 evictions = 0;
+        u64 reloads = 0;
+};</code></pre>
+<pre><code>// What a decoder sees. Runs on a worker: no sg_*, no AssetLibrary.
+class DecodeContext {
+    public:
+        explicit DecodeContext(AssetPath path) : m_path(std::move(path)) {}
+
+        const std::filesystem::path&amp; file() const { return m_path.file; }
+        const std::string&amp; label() const { return m_path.label; }
+
+        // Reads a whole file and watches it for hot reload.
+        Result&lt;std::vector&lt;u8&gt;&gt; readFile(const std::filesystem::path&amp; path);
+        // Watches a file something else (cgltf, ...) is about to read.
+        void watch(const std::filesystem::path&amp; path);</code></pre>
+<pre><code>// What an uploader sees. Runs on the frame thread, where sg_* is allowed, without the library&#x27;s
+// lock held. Everything published or loaded here becomes a dependency: resident for as long as
+// this asset is.
+class UploadContext {
+    public:
+        const AssetPath&amp; path() const;
+
+        // Adds &quot;&lt;file&gt;#&lt;label&gt;&quot; from data already decoded; uploaded under the same budget.
+        template &lt;typename T, typename Cpu&gt;
+        AssetHandle&lt;T&gt; publish(std::string label, Cpu cpu);
+        // Same, when the finished asset is already in hand: resident at once, no upload.
+        template &lt;typename T&gt;
+        AssetHandle&lt;T&gt; publishValue(std::string label, T value);
+        // Same, for data that still needs a worker (an embedded PNG).
+        template &lt;typename T, typename Cpu&gt;
+        AssetHandle&lt;T&gt; publishJob(std::string label, std::function&lt;Result&lt;Cpu&gt;()&gt; decode);
+        template &lt;typename T&gt;
+        AssetHandle&lt;T&gt; load(const AssetPath&amp; path);</code></pre>
+<pre><code>// Keeps a set of assets resident: a level, a world cell, a menu. Destroying it makes them
+// evictable (and cancels what had not loaded yet). Any thread, but one Scope is used by one
+// thread at a time (like a std::vector); wait() is frame thread only.
+class Scope {
+    public:
+        struct Progress {
+                usize done = 0; // Ready or Failed
+                usize failed = 0;
+                usize total = 0;
+                f32 fraction() const { return total == 0 ? 1.0f : static_cast&lt;f32&gt;(done) / static_cast&lt;f32&gt;(total); }
+                bool complete() const { return done == total; }
+        };
+
+        Scope() = default;
+        ~Scope() { release(); }
+        Scope(Scope&amp;&amp; other) noexcept : m_anchor(std::move(other.m_anchor)), m_pins(std::move(other.m_pins)) { other.m_pins.clear(); }
+        Scope&amp; operator=(Scope&amp;&amp; other) noexcept;
+
+        template &lt;typename T&gt;
+        AssetHandle&lt;T&gt; load(const AssetPath&amp; path, i32 priority = priority::Normal);
+        // Takes ownership of a value built in code (a procedural mesh).
+        template &lt;typename T&gt;
+        AssetHandle&lt;T&gt; add(T value);
+        template &lt;typename T&gt;
+        void retain(AssetHandle&lt;T&gt; handle);
+
+        // Counts everything the scope&#x27;s assets depend on too; the total grows as files open.
+        Progress progress() const;
+        // Blocks until complete, with no upload budget. For loading screens and tools.
+        void wait();
+        void release();</code></pre>
+<pre><code>// Every asset, by (type, file, label). Two-stage loading: decode on a worker, upload on the
+// frame thread. See docs/assets/asset_library.html.
+//
+// Threads: load, add, retain, release, setPriority, reload, state, error, version, stats and
+// config are safe from any thread, and so are get/tryGet/getMut, each behind the asset&#x27;s own
+// read/write lock (AssetRef, AssetMut). update, waitAll, Scope::wait and clear call sg_* and
+// run on the frame thread only, holding no asset guard. Register types and fallbacks before other
+// threads start loading.
+class AssetLibrary {
+    public:
+        explicit AssetLibrary(LibraryConfig config = {});
+        ~AssetLibrary();
+
         AssetLibrary(const AssetLibrary&amp;) = delete;
         AssetLibrary&amp; operator=(const AssetLibrary&amp;) = delete;
 
-        // Replaces any earlier loader for T. Receives the canonical absolute path.
+        // --- Registration. Extensions are lower-case with the dot; &quot;*&quot; matches any.
+        template &lt;typename T, typename Cpu = T&gt;
+        void setDecoder(std::initializer_list&lt;std::string&gt; extensions, std::type_identity_t&lt;std::function&lt;Result&lt;Cpu&gt;(DecodeContext&amp;)&gt;&gt; decode);
+        // Not needed when Cpu is T: the decoded value is the asset.
+        template &lt;typename T, typename Cpu&gt;
+        void setUploader(std::type_identity_t&lt;std::function&lt;Result&lt;T&gt;(UploadContext&amp;, Cpu&amp;&amp;)&gt;&gt; upload);
+        // Labelled T&#x27;s in these files come from loading the whole file as a Container.
+        template &lt;typename T, typename Container&gt;
+        void setContainer(std::initializer_list&lt;std::string&gt; extensions);
+        // What get() returns while loading, and after a failure.
         template &lt;typename T&gt;
-        void setLoader(Loader&lt;T&gt; loader);
+        void setFallbacks(std::optional&lt;T&gt; loading, std::optional&lt;T&gt; error);
 
-        // split(const Source&amp;) -&gt; std::tuple&lt;Ts...&gt;; a direct setLoader&lt;Ti&gt; takes precedence.
-        template &lt;typename Source, typename... Ts, typename Fn&gt;
-        void setSplitLoader(Fn&amp;&amp; split);
-
-        // Shared, read-only. Fatal if no loader can produce T or the file doesn&#x27;t exist.
+        // --- Loading. Never blocks, never fails here: the handle is valid straight away.
+        // Pinned until clear(); use a Scope for anything shorter-lived.
         template &lt;typename T&gt;
-        std::shared_ptr&lt;const T&gt; load(const std::filesystem::path&amp; path) {
-            return loadShared&lt;T&gt;(path);
+        AssetHandle&lt;T&gt; load(const AssetPath&amp; path, i32 priority = priority::Normal) {
+            return m_root.load&lt;T&gt;(path, priority);
         }
-
-        // Same cached object as load&lt;T&gt;(), mutable: edits are visible to every holder.
         template &lt;typename T&gt;
-        std::shared_ptr&lt;T&gt; loadMut(const std::filesystem::path&amp; path) {
-            return loadShared&lt;T&gt;(path);
+        AssetHandle&lt;T&gt; add(T value) {
+            return m_root.add&lt;T&gt;(std::move(value));
         }
+        Scope createScope() { return Scope(m_anchor); }
+
+        // --- Access. Any thread. Each asset has its own read/write lock: get() and tryGet()
+        // take it shared (readers never wait on each other, only on a getMut() of the same
+        // asset), getMut() takes it exclusively. The guard holds the lock; keep the handle,
+        // not the guard, across frames.
+        // The asset, else its type&#x27;s fallback, else empty (also for null/stale handles).
+        template &lt;typename T&gt;
+        AssetRef&lt;T&gt; get(AssetHandle&lt;T&gt; handle) const;
+        // The asset itself or empty; never a fallback.
+        template &lt;typename T&gt;
+        AssetRef&lt;T&gt; tryGet(AssetHandle&lt;T&gt; handle) const;
+        // The asset for writing, or empty if it isn&#x27;t resident. Waits for every reader of
+        // this asset to let go. Edits are seen by every holder, and lost if the asset reloads
+        // or is evicted; version() does not change. A GPU asset&#x27;s struct can be edited, but
+        // any sg_* still belongs on the frame thread. Logged at LL_DEBUG.
+        template &lt;typename T&gt;
+        AssetMut&lt;T&gt; getMut(AssetHandle&lt;T&gt; handle);
 
         template &lt;typename T&gt;
-        bool contains(const std::filesystem::path&amp; path) const {
-            return m_cache.contains(Key{typeid(T), canonical(path)});
+        AssetState state(AssetHandle&lt;T&gt; handle) const {
+            const Slot* slot = live(handle.index, handle.generation);
+            const AssetState state = slot != nullptr ? slot-&gt;state.load(std::memory_order_acquire) : AssetState::Unloaded;
+            return slot != nullptr &amp;&amp; slot-&gt;generation.load(std::memory_order_acquire) == handle.generation ? state : AssetState::Unloaded;
         }
+        // The last load error, also after a reload that kept the previous version.
+        template &lt;typename T&gt;
+        std::string error(AssetHandle&lt;T&gt; handle) const {
+            std::lock_guard lock(m_mutex);
+            const Slot* slot = find(handle.index, handle.generation);
+            return slot != nullptr ? slot-&gt;error : std::string{};
+        }
+        // Goes up every time the payload is replaced; compare to spot a reload.
+        template &lt;typename T&gt;
+        u32 version(AssetHandle&lt;T&gt; handle) const {
+            const Slot* slot = live(handle.index, handle.generation);
+            const u32 version = slot != nullptr ? slot-&gt;version.load(std::memory_order_acquire) : 0;
+            return slot != nullptr &amp;&amp; slot-&gt;generation.load(std::memory_order_acquire) == handle.generation ? version : 0;
+        }
+        template &lt;typename T&gt;
+        void setPriority(AssetHandle&lt;T&gt; handle, i32 priority);
+        // Decodes again; the current version stays in use until the new one is ready.
+        template &lt;typename T&gt;
+        void reload(AssetHandle&lt;T&gt; handle);
 
-        usize size() const { return m_cache.size(); }
-        // Drops the library&#x27;s references; objects die once callers drop theirs too.
-        void clear() { m_cache.clear(); }
+        // --- Frame thread. Once per frame, before drawing: uploads (and, with
+        // Threading::FrameThread, all the bookkeeping too), then frees what was evicted.
+        void update();
+        // Blocks until nothing is loading and eviction has caught up, with no budgets.
+        void waitAll();
+        // Drops everything: every handle becomes stale. Call before sg_shutdown(), with no
+        // other thread using the library.
+        void clear();
 
-        static std::string canonical(const std::filesystem::path&amp; path);
-};</code></pre>
+        LibraryConfig config() const;
+        // threading and worker_threads keep their values from construction.
+        void setConfig(const LibraryConfig&amp; config);
+        LibraryStats stats() const;
 
-<h2>Split loaders</h2>
-<p>
-  One file can hold several kinds of asset (a glTF has models and lights).
-  <code>setSplitLoader&lt;Source, T1, ..., Tn&gt;(split)</code> declares that each
-  <code>Ti</code> comes from a <code>Source</code> already loadable at the same path.
-  <code>load&lt;Ti&gt;(path)</code> loads (or reuses) the <code>Source</code>, calls
-  <code>split(const Source&amp;)</code> once, and caches <em>every</em> tuple element under
-  <code>(Ti, path)</code>. You choose which sub-assets exist by what the split returns; a
-  "many of a kind" product is a container type, e.g. <code>std::vector&lt;Light&gt;</code>.
-</p>
-<pre><code>assets.setSplitLoader&lt;GltfAsset, scene::Model, std::vector&lt;Light&gt;&gt;(
-    [](const GltfAsset&amp; g) { return std::tuple&lt;scene::Model, std::vector&lt;Light&gt;&gt;{mergeModels(g.models), g.lights}; });</code></pre>
+        static std::filesystem::path canonical(const std::filesystem::path&amp; path);</code></pre>
+
+<h2 id="reading-and-writing">Reading and writing</h2>
+<p><code>get()</code> and <code>tryGet()</code> return an <code>AssetRef&lt;T&gt;</code>, and <code>getMut()</code> returns an <code>AssetMut&lt;T&gt;</code>. Each is a guard that holds the asset&rsquo;s read or write lock and acts like a pointer (<code>-&gt;</code>, <code>*</code>, <code>if (ref)</code>, <code>== nullptr</code>). There is one lock per asset, so writing one texture never holds up readers of another.</p>
+<pre><code>// Reading: any thread, any number at once. Readers never wait on each other.
+if (const assets::AssetRef&lt;Material&gt; material = assets.get(handle)) {
+    tint = material-&gt;base_color_factor;
+} // unlocked here
+
+// Writing: waits for this asset&#x27;s readers to finish, and its readers wait for the edit.
+// Gather what the edit needs first: a thread holding an AssetMut takes no other guard.
+const Eigen::Vector4f red{1, 0, 0, 1};
+if (assets::AssetMut&lt;Material&gt; material = assets.getMut(handle)) {
+    material-&gt;base_color_factor = red;
+}</code></pre>
+<ul>
+  <li><strong>Keep a guard for a short scope, never across frames.</strong> A writer to that asset waits for it. So does the frame thread&rsquo;s <code>update()</code>, if the asset was evicted or reloaded in the meantime: <code>update()</code> takes each freed asset&rsquo;s write lock before freeing it, so a reader on another thread is never left pointing at freed memory (<code>asset_test</code>&rsquo;s &ldquo;guard outlives eviction&rdquo;). Holding a guard on the thread that calls <code>update()</code> or <code>clear()</code> would deadlock, so it is asserted.</li>
+  <li><strong>Readers come first.</strong> A read only waits while a writer <em>holds</em> the lock, never for one that is waiting. So one thread may hold the same asset twice (<code>get(h) &amp;&amp; get(h)-&gt;x</code>). With <code>std::shared_mutex</code> that is undefined, and on macOS it deadlocks once a writer queues. The lock is <code>detail::AccessLock</code> (<code>src/assets/access_lock.hpp</code>): one 32-bit word. Reading costs one compare-and-swap to lock and one subtraction to unlock; nothing sleeps unless a writer is involved. The cost is that a writer waits for a gap with no readers.</li>
+  <li><strong>The deadlock rules are asserted:</strong> <code>getMut()</code> fails if this thread already holds any asset guard, and so does taking any guard while this thread holds an <code>AssetMut</code>. With those two rules a thread that holds a lock never waits for another one, so the locks cannot form a cycle.</li>
+  <li><strong>An edit is not a new version.</strong> <code>version()</code> doesn&rsquo;t change, and the next reload or eviction brings back the file&rsquo;s contents. Editing changes the struct in memory; for a GPU asset it doesn&rsquo;t re-upload anything, and any <code>sg_*</code> call belongs on the frame thread as usual.</li>
+  <li>Every <code>getMut()</code> logs at <code>LL_DEBUG</code> (<code>LOG_LEVEL=DEBUG</code>): the asset&rsquo;s path and type, and whether it was writable or not resident. The message is built even when debug logging is off, because <code>rlog.h</code>&rsquo;s level is a per-file <code>static</code>. That costs a lock and a string, which is fine for a rare call but is why <code>getMut()</code> doesn&rsquo;t belong in a per-frame loop.</li>
+  <li><code>asset_test</code>&rsquo;s &ldquo;write access&rdquo; runs four reader threads against a writer that changes two fields with a yield in between, and checks that no reader ever sees them disagree. It also checks that a second read of the same asset goes ahead while a writer waits. Under TSan, too.</li>
+</ul>
+
+<h2>Threads</h2>
+<p>Requests are safe from any thread in both modes: a game thread, a streaming thread, a job. One mutex guards the slot table; <code>load()</code> resolves the path (the file-system part) before taking it. <code>state()</code> and <code>version()</code> take no lock at all, and <code>get()</code>/<code>tryGet()</code> take only the asset&rsquo;s own read lock (see <a href="#reading-and-writing">Reading and writing</a>). Two threads asking for the same file at the same moment get the same slot, and only one decode runs (<code>asset_test</code>&rsquo;s &ldquo;threaded requests&rdquo;: eight threads, forty files, forty decodes).</p>
+<p><code>LibraryConfig::threading</code> says where the rest of the bookkeeping runs:</p>
+<svg viewBox="0 0 760 250" width="100%" role="img" aria-label="FrameThread and OwnThread" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace, monospace" font-size="12">
+  <defs><marker id="t" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#8b90a0"/></marker></defs>
+  <g fill="#8b90a0" font-size="11"><text x="10" y="18">Threading::FrameThread (default)</text><text x="10" y="138">Threading::OwnThread</text></g>
+  <g fill="#1b1e26" stroke="#2b2f3a">
+    <rect x="10" y="28" width="740" height="40" rx="5"/>
+    <rect x="10" y="78" width="360" height="34" rx="5"/>
+    <rect x="10" y="148" width="360" height="40" rx="5"/>
+    <rect x="390" y="148" width="360" height="40" rx="5"/>
+    <rect x="10" y="198" width="360" height="34" rx="5"/>
+  </g>
+  <g fill="#d8dae0">
+    <text x="22" y="52">frame thread, update():  drain decodes  &#183;  upload (sg_make_*)  &#183;  evict  &#183;  hot-reload poll  &#183;  free</text>
+    <text x="22" y="99">workers (JobPool): read + decode files</text>
+    <text x="22" y="172">frame thread, update():  upload  &#183;  free</text>
+    <text x="402" y="166">library thread (asleep unless woken):</text>
+    <text x="402" y="181">drain decodes  &#183;  evict  &#183;  hot-reload poll</text>
+    <text x="22" y="219">workers (JobPool): read + decode files</text>
+  </g>
+</svg>
+<ul>
+  <li><strong>FrameThread</strong> starts no thread beyond the workers. For a game with few assets it is the cheaper choice: the bookkeeping is a fraction of a millisecond per frame, and a second thread would only wake up to find nothing to do.</li>
+  <li><strong>OwnThread</strong> moves draining, eviction decisions and hot-reload polling off the frame thread. The thread sleeps on the job inbox and wakes only when a decode finishes, a poll finishes, <code>setConfig()</code> runs, or <code>update()</code> sees eviction to do (something evictable and memory over budget). A loaded level with nothing changing wakes nothing (<code>asset_test</code>&rsquo;s &ldquo;idle&rdquo; checks the process uses under 20&nbsp;ms of CPU over 20 frames).</li>
+  <li><strong>What stays on the frame thread either way:</strong> uploads (they call <code>sg_make_*</code>) and frees (an asset&rsquo;s destructor may call <code>sg_destroy_*</code>). Evicted payloads go to a retired list that <code>update()</code> empties, waiting first for any guard still on them, so a guard on any thread stays good for as long as it lives.</li>
+  <li><strong>Uploaders run without the lock</strong>, so other threads keep making requests during the frame&rsquo;s uploads. The upload context holds a reference on everything it publishes or asks for until the asset is installed; otherwise the library thread could evict a model&rsquo;s freshly published materials before the model claims them (<code>asset_test</code>&rsquo;s &ldquo;upload window&rdquo;).</li>
+  <li>On OwnThread an asset can change state between two lines of frame code (a missing file turns <code>Failed</code> without an <code>update()</code>). <code>waitAll()</code> is the way to wait for everything, eviction included: it runs all of it on the calling thread, without budgets.</li>
+  <li><code>./check</code> runs <code>asset_test</code> (every case in both modes) under ThreadSanitizer too, from <code>.build-tsan</code> (<code>GAMEENGINE_SANITIZE=thread ./build</code>). The windowed tests can&rsquo;t run under TSan: NVIDIA&rsquo;s driver threads crash inside its allocator before the first frame.</li>
+</ul>
 
 <h2>Worth knowing</h2>
 <ul>
-  <li><strong>Key = (C++ type, canonical path).</strong> The path is made absolute and normalized with <code>std::filesystem::weakly_canonical</code>. Keying by type as well lets one path hold several assets (the glTF source, its <code>Model</code>, its lights).</li>
-  <li><strong><code>load</code> vs <code>loadMut</code>:</strong> both return the same cached object. <code>loadMut</code> just drops the <code>const</code>, so an edit is visible to every holder, including <code>load</code> callers.</li>
-  <li><strong>Failure is fatal</strong>: no loader for the type, or a missing file, ends the process via <code>RLOG(LL_FATAL)</code> with the demangled type name. Loaders themselves follow the same convention.</li>
-  <li><strong>Runtime registration</strong> (<code>std::function</code> per type) means a missing loader is caught at the <code>load</code> call, not at compile time. In exchange, a sandbox can replace a built-in loader with its own.</li>
-  <li><strong>Precedence:</strong> a direct <code>setLoader&lt;T&gt;</code> beats a split loader that also produces <code>T</code>. The split source stays cached after splitting. A product already in the cache (e.g. from a direct loader) is not overwritten by a later split.</li>
-  <li><strong>Lifetime.</strong> <code>clear()</code> drops only the library's references; any <code>shared_ptr</code> a caller still holds keeps its object alive. Most assets own sokol handles, so call <code>clear()</code> and drop your own pointers before <code>sg_shutdown()</code> (see <code>model_test</code>'s <code>cleanup()</code>).</li>
-  <li><strong>Not movable or copyable</strong>: split producers capture <code>this</code>.</li>
-  <li><strong>Frame thread only.</strong> Loaders create sokol resources and the cache is unsynchronized. Texture decoding still happens off-thread inside the texture loader (<code>Texture::loadAsyncThread</code>).</li>
-  <li><strong>Shared <code>Model</code> means shared <code>Model::world_transform</code>.</strong> Place copies from the caller side (as <code>model_test</code>'s <code>submitModel(..., placement, ...)</code> does), not by editing the cached model.</li>
+  <li><strong>A handle is not ownership.</strong> Residency comes from a <code>Scope</code> (or <code>AssetLibrary::load</code>, which pins until <code>clear()</code>). Entities can store handles freely; <code>get()</code> on an evicted asset returns the fallback or <code>nullptr</code>, and the same handle works again once something retains it.</li>
+  <li><strong>Two stages.</strong> A decoder runs on a worker and returns CPU data (no <code>sg_*</code>, no library). An uploader turns that into the asset on the frame thread. A type whose decoded value already is the asset needs no uploader.</li>
+  <li><strong>Containers.</strong> Loading <code>car.glb</code> publishes its meshes, materials and textures as assets in their own right. Asking for <code>car.glb#mesh/0/0</code> loads the whole file once and keeps it resident alongside the piece.</li>
+  <li><strong>Dependencies</strong> are whatever an uploader published or loaded. They stay resident as long as the asset does, and <code>Scope::progress()</code> counts them &mdash; so its total grows as files are opened.</li>
+  <li><strong>Memory.</strong> Nothing in a scope is ever evicted, even over budget. Released assets stay cached until resident bytes exceed <code>memory_budget</code>, then go least-recently-used first; <code>memory_budget = 0</code> evicts as soon as a scope ends. Bytes come from an asset&rsquo;s <code>byteSize()</code> when it has one, plus its own size.</li>
+  <li><strong>Eviction is budgeted</strong> by bytes and by count (<code>evict_bytes</code>, <code>evict_assets</code>). The cost is the number of GPU allocations, not their size: on Vulkan each buffer or texture is its own <code>vkDeviceMemory</code>, and sokol frees them at its next commit for about 50&nbsp;&micro;s each on an RTX 4080 SUPER. With only a byte limit, releasing 1,000 small models (7,000 assets) gave 21&ndash;24&nbsp;ms frames for 7 frames; with the count limit, frames stay under 3.5&nbsp;ms and the release takes about 110 frames.</li>
+  <li><strong>Back-pressure.</strong> Workers pause while more than <code>decoded_budget</code> is waiting to upload, so requesting a thousand textures doesn&rsquo;t decode them all into RAM.</li>
+  <li><strong>Failure is never fatal.</strong> A bad file, a decoder that throws, or a GPU allocation that fails leaves the asset <code>Failed</code> with <code>error()</code> set, and <code>get()</code> returns the error fallback. Releasing and retaining it tries again. Registering loaders inconsistently <em>is</em> fatal: that is a bug in the game.</li>
+  <li><strong>Reload</strong> (manual, or <code>hot_reload</code> polling modification times) keeps drawing the old version until the new one is uploaded, and keeps it for good if the new one is broken. Two polls must agree on a file&rsquo;s time before it reloads, so half-written files are not picked up. <code>version()</code> says when to rebuild anything derived from an asset.</li>
+  <li><strong>Cancellation.</strong> Releasing a scope mid-load drops its queued jobs. A job already running finishes and its result is discarded (each load has an epoch).</li>
+  <li><strong>Uploads don&rsquo;t wait for the GPU</strong> as long as they fit in the frame&rsquo;s staging buffer (<code>app::Context::Config::gpu.upload_staging_mb</code>, 64&nbsp;MB, kept above <code>upload_bytes</code>). The sokol fork records a new buffer&rsquo;s or texture&rsquo;s data into the frame&rsquo;s command buffer, and the copy runs at the commit, ahead of the frame&rsquo;s rendering. Anything larger takes sokol&rsquo;s original path, which waits for the GPU to go idle after every 4&nbsp;MB and every mip level. The budget bounds how many uploads a frame starts; at least one always runs.</li>
+  <li><strong>Remaining cost:</strong> one <code>vkAllocateMemory</code> per buffer and texture (three per generated model in <code>asset_stress</code>). Sub-allocating from large blocks in the fork would remove it and most of the release cost above.</li>
+  <li>All assets share one slot table, in chunks of 1,024 that never move, so <code>get()</code> can index it while another thread adds slots. A slot&rsquo;s generation is read before and after the payload pointer: a slot reused in between reads as stale, never as the wrong asset. <code>AssetHandle&lt;T&gt;</code>&rsquo;s type is compile-time only.</li>
+  <li><strong>Eviction only scans when something changed:</strong> a pass that finishes clears a flag that installs and releases set again, so a resident level over a zero budget doesn&rsquo;t cost a scan of every slot each frame.</li>
+  <li>A <code>Scope</code> may outlive its library; it becomes inert. Call <code>clear()</code> (or destroy the library) before <code>sg_shutdown()</code>, with no other thread using it; <code>clear()</code> also drops the fallbacks.</li>
 </ul>
 
-<footer>Source: <code>src/assets/asset_library.hpp</code>, <code>src/assets/asset_library.cpp</code></footer>
+<footer>Source: <code>src/assets/asset_library.hpp</code>, <code>src/assets/asset_library.cpp</code>, <code>src/assets/asset_path.hpp</code>, <code>src/assets/handle.hpp</code></footer>
 
 </main>
 </div>

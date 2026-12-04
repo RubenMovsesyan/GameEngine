@@ -20,8 +20,10 @@ constexpr u32 kGroupSize = 8; // capture_cs local_size_x / _y
 } // namespace
 
 Recorder::Recorder(Config config)
-    : m_config(std::move(config)),
-      m_encoder(utils::VideoEncoder::Config{.width = m_config.width, .height = m_config.height, .fps = m_config.fps, .path = m_config.path, .crf = m_config.crf}) {
+    : m_config(std::move(config)) {
+    if (!m_config.on_frame) {
+        m_encoder.emplace(utils::VideoEncoder::Config{.width = m_config.width, .height = m_config.height, .fps = m_config.fps, .path = m_config.path, .crf = m_config.crf});
+    }
     m_readback = gpu::BufferReadback::create(static_cast<usize>(m_config.width) * m_config.height * 4, kReadbackSlots, "recorder capture");
     if (!m_readback) {
         RLOG(LL_FATAL, "Recorder: can't read frames back from the GPU on this backend (Vulkan only)");
@@ -53,7 +55,11 @@ Recorder::~Recorder() {
 }
 
 void Recorder::encode(std::span<const u8> rgba) {
-    m_encoder.write(rgba);
+    if (m_encoder) {
+        m_encoder->write(rgba);
+    } else {
+        m_config.on_frame(rgba);
+    }
 }
 
 void Recorder::captureAndPresent(sg_view image, const std::function<void()>& overlay) {
@@ -115,7 +121,9 @@ void Recorder::finish() {
     if (m_readback) {
         m_readback->flush([this](std::span<const u8> rgba) { encode(rgba); });
     }
-    m_encoder.finish();
+    if (m_encoder) {
+        m_encoder->finish();
+    }
 }
 
 } // namespace graphics

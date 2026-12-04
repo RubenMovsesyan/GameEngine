@@ -13,10 +13,27 @@
 #endif
 
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 namespace app {
 
 namespace {
+
+// An environment variable set to "0" or "1" overrides `fallback`; anything else keeps it.
+bool envFlag(const char* name, bool fallback) {
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return fallback;
+    }
+    if (std::strcmp(value, "0") == 0) {
+        return false;
+    }
+    if (std::strcmp(value, "1") == 0) {
+        return true;
+    }
+    return fallback;
+}
 
 // sokol_app has no "not resizable" option, so tell the window manager directly: minimum and
 // maximum size both width x height. Keeps the hints sokol already set (centre gravity).
@@ -67,6 +84,13 @@ void Context::initCallback(void* user_data) {
     sg_desc desc = {};
     desc.environment = sglue_environment();
     desc.logger.func = slog_func;
+    desc.buffer_pool_size = app.m_config.gpu.buffers;
+    desc.image_pool_size = app.m_config.gpu.images;
+    desc.view_pool_size = app.m_config.gpu.views;
+    desc.sampler_pool_size = app.m_config.gpu.samplers;
+    // Vulkan: new buffers and textures upload through this per-frame staging buffer without
+    // stalling the GPU (sokol fork); what doesn't fit takes sokol's blocking path.
+    desc.vulkan.transient_staging_buffer_size = app.m_config.gpu.upload_staging_mb << 20;
     sg_setup(&desc);
 
     // Needs sg_setup() to already be up; constructed here rather than in the Context ctor
@@ -161,6 +185,8 @@ void Context::runLoop(Callback init, Callback frame, Callback cleanup) {
     desc.height = m_config.height;
     desc.window_title = m_config.title;
     desc.logger.func = slog_func;
+    desc.disable_vsync = !envFlag("GAMEENGINE_VSYNC", m_config.vsync);
+    desc.vulkan_validation = envFlag("GAMEENGINE_VK_VALIDATION", m_config.vulkan_validation);
 
     sapp_run(&desc);
 }

@@ -33,12 +33,14 @@
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a class="here" href="application.html">Application</a>
@@ -130,6 +132,9 @@ class Context {
         int height = 720;
         const char* title = "GameEngine";
         bool resizable = true;   // false: fixed at width x height (X11)
+        GpuLimits gpu = {};      // sokol resource pools, plus upload_staging_mb
+        bool vsync = true;       // GAMEENGINE_VSYNC=0/1 overrides
+        bool vulkan_validation;  // on only in GAMEENGINE_DEBUG builds; GAMEENGINE_VK_VALIDATION=0/1 overrides
     };
 
     void quit();                       // the current frame still finishes
@@ -168,6 +173,22 @@ class Context {
     Hyprland (XWayland) the window floats at exactly that size instead of being tiled, but
     an explicit X11 resize request (<code>XResizeWindow</code> from another client) still
     resizes it. Other platforms ignore the flag.</li>
+  <li><code>Config::gpu</code> sizes sokol&rsquo;s fixed resource pools. sokol&rsquo;s own defaults
+    (128 buffers, 128 images) run out at about 63 meshes; ours allow 8,192 meshes and 8,192
+    textures. Exhausting one fails the asset, not the program. <code>upload_staging_mb</code>
+    (64) is the per-frame staging buffer new buffers and textures upload through without
+    waiting for the GPU (see <a href="../assets/asset_library.html">AssetLibrary</a>).</li>
+  <li><strong>Vulkan validation layer.</strong> Off by default: it made every frame and upload
+    several times slower (1,000 models took 12&ndash;15&nbsp;s to load instead of 2&nbsp;s, and
+    recording a frame 12&nbsp;ms instead of 0.4&nbsp;ms). It is on by default in
+    <code>GAMEENGINE_DEBUG=1</code> (-O0) builds; <code>GAMEENGINE_VK_VALIDATION=1</code> turns it
+    on in any build, <code>=0</code> off. Asserts and sokol&rsquo;s own checks stay on either
+    way. If the layer isn&rsquo;t installed, sokol logs a warning and carries on. Upstream sokol
+    always loads it in builds with asserts; the switch is a fork change
+    (<code>sapp_desc.vulkan_validation</code>).</li>
+  <li><strong><code>vsync = false</code></strong> presents immediately. For benchmarks: with vsync on,
+    every frame takes the display&rsquo;s refresh interval, so nothing shorter can be
+    measured. <code>GAMEENGINE_VSYNC=0</code> does the same without a rebuild.</li>
   <li>Input events are translated into <a href="input_state.html">InputState</a> before
     <code>frame()</code>; ImGui-consumed events never reach it. The State has no raw-event
     hook yet.</li>

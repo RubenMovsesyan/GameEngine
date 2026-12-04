@@ -16,11 +16,16 @@ using ImageHandle = std::shared_ptr<const sg_image>;
 using SamplerHandle = std::shared_ptr<const sg_sampler>;
 using ViewHandle = std::shared_ptr<const sg_view>;
 
-// All four must be called on the thread that owns the sokol_gfx context.
+// All of these must be called on the thread that owns the sokol_gfx context. make*: failure
+// is fatal (renderer setup). tryMake*: failure is logged and returns null (game assets).
 BufferHandle makeBuffer(const sg_buffer_desc&);
 ImageHandle makeImage(const sg_image_desc&);
 SamplerHandle makeSampler(const sg_sampler_desc&);
 ViewHandle makeView(const sg_view_desc&);
+
+BufferHandle tryMakeBuffer(const sg_buffer_desc&);
+ImageHandle tryMakeImage(const sg_image_desc&);
+ViewHandle tryMakeView(const sg_view_desc&);
 
 // A resource's backend-native GPU handle, for handing it to CUDA / Metal / SYCL.
 struct NativeHandle {

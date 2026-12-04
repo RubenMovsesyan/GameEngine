@@ -35,12 +35,14 @@
 
   <h4>scene</h4>
   <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -57,113 +59,33 @@
 <main>
 
 <h1><code>graphics::primitives::scene::Material</code></h1>
-<p class="lede">glTF's metallic-roughness material model: two optional textures plus the scalar factors that always apply.</p>
+<p class="lede">What a renderer draws with: metallic-roughness factors plus the texture views to bind.</p>
 
 <h2>Role</h2>
-<p>
-  Carries what the geometry pass needs to write real per-surface metallic/roughness
-  into the G-buffer's material channel, instead of the flat placeholder it used to
-  write. Mirrors what <code>cgltf_pbr_metallic_roughness</code> actually defines:
-  <code>base_color_texture</code>/<code>metallic_roughness_texture</code> are genuinely
-  optional (same optionality <code>Texture</code> loading already had for base color),
-  <code>base_color_factor</code>/<code>metallic_factor</code>/<code>roughness_factor</code>
-  are always meaningful (default <code>(1,1,1,1)</code>/<code>1.0</code>/<code>1.0</code>
-  regardless of whether a texture exists).
-</p>
+<p>A plain value, resolved per frame from the <a href="../scene/model.html"><code>scene::Material</code></a> asset. Renderers copy it into their draw list.</p>
 
 <h2>Depends on / depended on by</h2>
-<p>
-  Depends on <code>gpu::Device</code> and <a href="texture.html"><code>Texture</code></a>.
-  Built by <code>assets::loaders::loadGltf</code>'s <code>loadMaterial()</code> (one per glTF
-  primitive, unconditionally — a primitive with no <code>cgltf_material</code> still
-  gets a <code>Material</code>, just one with both textures absent and every factor at
-  its glTF default). Held on <code>scene::ModelPart::material</code>; read every frame
-  by <a href="renderer.html"><code>Renderer::renderMesh()</code></a> for the G-buffer
-  pass's texture and factors-buffer bindings.
-</p>
+<p>Produced by <a href="../scene/draw.html"><code>scene::resolve()</code></a>; consumed by <a href="renderer.html#deferred">DeferredRenderer</a>.</p>
 
 <h2>Public API</h2>
-<pre><code>class Material {
-    static Material create(const gpu::Device&, std::optional&lt;Texture&gt; base_color_texture,
-                            std::optional&lt;Texture&gt; metallic_roughness_texture,
-                            const Eigen::Vector4f& base_color_factor, f32 metallic_factor, f32 roughness_factor);
-
-    const std::optional&lt;Texture&gt;& baseColorTexture() const;
-    const std::optional&lt;Texture&gt;& metallicRoughnessTexture() const;
-    nvrhi::IBuffer* factorsBuffer() const;
-
-    // Cached G-buffer texture/sampler/factors binding set; rebuilt only on texture-handle change.
-    nvrhi::IBindingSet* gbufferBindingSet(nvrhi::IDevice*, nvrhi::IBindingLayout*,
-                                           nvrhi::ITexture* white_fallback, nvrhi::ISampler*) const;
+<pre><code>// What a renderer draws with: glTF metallic-roughness factors plus the texture views to bind.
+// Non-owning and good for one frame; the asset that owns the textures is ::scene::Material.
+struct Material {
+    sg_view base_color = {}; // invalid id = no texture
+    sg_view metallic_roughness = {};
+    Eigen::Vector4f base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    f32 metallic_factor = 1.0f;
+    f32 roughness_factor = 1.0f;
 };</code></pre>
 
 <h2>Worth knowing</h2>
 <ul>
-  <li>
-    <strong>First draft of this design baked the factors into synthesized pixels;
-    that was wrong.</strong> The obvious first move was: make
-    <code>metallic_roughness</code> a required, always-real <code>Texture</code>,
-    synthesizing a solid 1×1 color to carry the factors when glTF has no texture. That
-    breaks the symmetry glTF itself defines — <code>metallic_roughness_texture</code> is
-    optional, exactly like <code>base_color_texture</code> already was — and forces
-    every texture-less material through a GPU upload for what's really just two floats.
-    Corrected to keep the texture genuinely optional and carry the factors as an actual
-    tiny buffer instead.
-  </li>
-  <li>
-    <strong>The factors live in a real GPU buffer, not a push constant.</strong>
-    <code>GBufferPushConstants</code> (<code>renderer.cpp</code>) is already
-    <code>2×mat4 = 128 bytes</code> — exactly Vulkan's spec-guaranteed minimum
-    <code>maxPushConstantsSize</code>, which some real desktop hardware (AMD in
-    particular) provides and no more. There's no safe headroom to grow it. Instead,
-    <code>create()</code> builds a tiny read-only structured buffer (same shape
-    <code>LightManager::build()</code> already uses for the light array — one struct
-    instead of an array) holding <code>{base_color_factor, metallic_factor,
-    roughness_factor}</code>, bound at a new <code>StructuredBuffer_SRV</code> slot.
-  </li>
-  <li>
-    <strong>Factors are multiplied in-shader, after sampling</strong> — not baked into
-    texture pixels at load time. This matters for <code>base_color_factor</code>
-    specifically: <code>base_color_texture</code>'s format is <code>SRGBA8_UNORM</code>,
-    so the GPU sRGB-decodes it on sample; the stored bytes are gamma-encoded, and
-    <code>base_color_factor</code> is a linear-space multiplier. Multiplying the raw
-    stored bytes before upload would be gamma-wrong. Multiplying <em>after</em>
-    <code>texture()</code> in <code>gbuffer.frag</code> operates on the already-decoded
-    linear value, so it's correct with zero extra work.
-  </li>
-  <li>
-    <strong>"No texture" and "no metalness/roughness" are different things, and
-    <code>Material</code> keeps them separate.</strong> When
-    <code>metallic_roughness_texture</code> is absent, <code>Renderer</code> binds its
-    shared <code>m_white_texture</code> fallback (same one <code>base_color_texture</code>
-    already falls back to) — sampling white reads <code>(1,1,1,1)</code>, so
-    <code>sampled.g * roughness_factor == roughness_factor</code> exactly, matching
-    glTF's own spec: the implicit sample when no texture exists is <code>1.0</code>.
-    The actual value for a texture-less material lives entirely in the factor, in the
-    buffer — the texture slot never needs to lie about it.
-  </li>
-  <li>
-    <strong>The G-buffer binding set is cached on the <code>Material</code>, not rebuilt
-    per draw.</strong> <code>renderMesh()</code> used to call
-    <code>device->createBindingSet()</code> every draw call. Now
-    <code>gbufferBindingSet()</code> builds it once and returns the cached
-    <code>nvrhi::BindingSetHandle</code> on every later call. The cache key is just the
-    two resolved <code>nvrhi::ITexture*</code> pointers (base color, metallic-roughness,
-    each falling back to <code>Renderer</code>'s shared white texture when absent): a raw
-    pointer compare, which catches both the first build and the one handle change that
-    actually happens — <a href="texture.html"><code>Texture</code></a> swapping its
-    placeholder for the real image once the background decode finishes. The sampler,
-    layout, and white fallback are all <code>Renderer</code>-owned and stable for the
-    process, so they're passed in rather than stored and aren't part of the key.
-  </li>
-  <li>
-    Private constructor + static factory, matching every other GPU-resource class here
-    (<code>Texture</code>, <code>Mesh</code>, <code>Surface</code>) — protects the
-    invariant that <code>m_factors_buffer</code> is always built.
-  </li>
+  <li>An invalid view means no texture; the renderer binds white.</li>
+  <li>It used to own its textures and the draw list kept a pointer to it, which dangled if the material moved before <code>render()</code>.</li>
+  <li>The factors travel in the G-buffer uniform block rather than a buffer per material.</li>
 </ul>
 
-<footer>Source: <code>src/graphics/primitives/scene/material.hpp</code>, <code>src/graphics/primitives/scene/material.cpp</code></footer>
+<footer>Source: <code>src/graphics/primitives/scene/material.hpp</code></footer>
 
 </main>
 </div>

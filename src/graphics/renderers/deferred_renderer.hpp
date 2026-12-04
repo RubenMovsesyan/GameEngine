@@ -94,8 +94,7 @@ class DeferredRenderer {
         static constexpr u32 kCascadeCount = primitives::pass::kShadowCascadeCount;
         static constexpr int kShadowMapResolution = 2048;
 
-        // One queued draw. The sokol ids are copies, but the Material pointer is non-owning and
-        // valid only for the frame that queued it.
+        // One queued draw. Every sokol id is a copy, valid for the frame that queued it.
         struct DrawItem {
             sg_buffer vertex = {};
             sg_buffer index = {};
@@ -104,7 +103,7 @@ class DeferredRenderer {
             u32 instance_count = 1;
             Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
             Eigen::Matrix4f normal_matrix = Eigen::Matrix4f::Identity();
-            const primitives::scene::Material* material = nullptr;
+            primitives::scene::Material material;
             Eigen::AlignedBox3f world_bounds;
             bool camera_visible = true; // false => shadow-cast only, skipped by the G-buffer pass
         };

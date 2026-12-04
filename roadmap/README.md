@@ -13,6 +13,7 @@ the gotchas, not a full spec.
 | 4 | CUDA ↔ Vulkan image interop — *planned, deferred: the copy it saves is ~0.02 ms* | buffer interop (done) | [cuda-image-interop.md](cuda-image-interop.md) |
 | 5 | Asset cooking + streaming: BC7/KTX2 textures, mip streaming, pack files, sub-allocated GPU memory (done in item 6: VMA) — *handles, scopes, budgets, hot reload, non-blocking uploads landed* | — | — |
 | 6 | GPU uploads off the frame thread: host image copy + resizable-BAR buffers on the workers, injected into sokol, sub-allocated — *landed on Vulkan: VMA + worker uploads (host image copy, resizable BAR) + churn stress under validation. **TODO: Metal** (on the MacBook)* | sokol Vulkan injection (on our `external/sokol` branch) | [async-gpu-upload.md](async-gpu-upload.md) |
+| 7 | Asset library follow-ups: assert on a manual `update()` with auto update on, count prepared GPU memory against a budget, bimodal big-texture load times; verify the branch on macOS | — | [asset-library-followups.md](asset-library-followups.md) |
 
 Cross-cutting: the `graphics::Renderer` concept + `graphics::Presenter` (landed
 in `renderer-plugin-seam`) mean 1a and 3 are new renderer types in their own

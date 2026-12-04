@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scene::submitModel — GameEngine</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+  <a href="../graphics/recorder.html">Recorder</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/clear_renderer.html">ClearRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+  <a href="../gpu/buffer_readback.html">BufferReadback</a>
+  <a href="../gpu/resource_allocator.html">ResourceAllocator</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a class="here" href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>scene::submitModel</code></h1>
+<p class="lede">From asset handles to a renderer&rsquo;s submit(): the bridge between assets and drawing.</p>
+
+<h2>Role</h2>
+<p>Looks up this frame&rsquo;s meshes, materials and textures, culls, and submits. Parts whose mesh is not uploaded yet are skipped; textures fall back to grey (loading) or a checkerboard (failed).</p>
+
+<h2>Depends on / depended on by</h2>
+<p><a href="../assets/asset_library.html">AssetLibrary</a>, <a href="model.html">Model</a>; any renderer with <code>DeferredRenderer</code>&rsquo;s <code>submit()</code>.</p>
+
+<h2>Public API</h2>
+<pre><code>// This frame&#x27;s bindings for a material asset; loading/error fallbacks already applied.
+graphics::primitives::scene::Material resolve(const assets::AssetLibrary&amp; library, assets::AssetHandle&lt;Material&gt; material);
+
+// Culls and submits every part of `model` that has a mesh right now, placed at `placement`.
+// Renderer: anything with DeferredRenderer&#x27;s submit().
+template &lt;typename Renderer&gt;
+void submitModel(
+    Renderer&amp; renderer, const assets::AssetLibrary&amp; library, assets::AssetHandle&lt;Model&gt; model, const Eigen::Matrix4f&amp; placement,
+    const graphics::primitives::scene::Frustum&amp; frustum
+) {
+    const assets::AssetRef&lt;Model&gt; parts = library.get(model);
+    if (!parts) {
+        return;
+    }
+    for (const ModelPart&amp; part : parts-&gt;parts) {
+        const assets::AssetRef&lt;graphics::primitives::scene::StandardMesh&gt; mesh = library.get(part.mesh);
+        if (!mesh) {
+            continue; // not uploaded yet
+        }
+        const Eigen::Matrix4f world_matrix = placement * part.transform;
+        const Eigen::AlignedBox3f world_bounds = worldBounds(world_matrix, part.local_bounds);
+        const bool camera_visible = frustum.intersects(world_bounds); // culled parts still cast shadows
+        renderer.submit(*mesh, resolve(library, part.material), world_matrix, world_bounds, camera_visible);
+    }
+}</code></pre>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li>Off-screen parts are still submitted with <code>camera_visible = false</code>: they can cast shadows into view.</li>
+  <li>Each lookup is an <code>AssetRef</code> read guard that lives only inside the call; <code>submit()</code> copies the sokol ids it needs, so nothing is held once <code>submitModel()</code> returns. Call <code>update()</code> before drawing and not during.</li>
+</ul>
+
+<footer>Source: <code>src/scene/draw.hpp</code>, <code>src/scene/draw.cpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

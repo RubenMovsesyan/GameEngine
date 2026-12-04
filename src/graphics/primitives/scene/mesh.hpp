@@ -5,6 +5,7 @@
 #include <Eigen/Dense>
 
 #include <concepts>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -15,6 +16,25 @@ struct Vertex {
     Eigen::Vector3f normal;
     Eigen::Vector2f uv;
 };
+
+// CPU-side geometry, ready to upload. Built on any thread.
+struct MeshData {
+    std::vector<Vertex> vertices;
+    std::vector<u32> indices;
+    // Set by prepareUpload(): the GPU buffers already hold the geometry, and the vectors are freed.
+    gpu::PreparedBuffer prepared_vertices;
+    gpu::PreparedBuffer prepared_indices;
+    u32 prepared_index_count = 0;
+    usize prepared_bytes = 0;
+
+    // CPU memory still waiting to upload.
+    usize byteSize() const { return vertices.size() * sizeof(Vertex) + indices.size() * sizeof(u32); }
+};
+
+// Any thread (a decode worker): creates the GPU buffers and writes the geometry into them now,
+// so StandardMesh::tryCreate() on the frame thread only wraps them. Leaves `mesh` as it was
+// when the device can't (see gpu::prepareBuffer).
+void prepareUpload(MeshData& mesh);
 
 // Inverse-transpose of mat3(model), padded to mat4; correct under non-uniform scale.
 inline Eigen::Matrix4f normalMatrix(const Eigen::Matrix4f& model) {
@@ -43,7 +63,10 @@ class InstancedMesh;
 // A single non-instanced mesh: a vertex buffer and an index buffer, both GPU-resident.
 class StandardMesh {
     public:
+        // Failure is fatal in create(), nullopt in tryCreate().
         static StandardMesh create(std::span<const Vertex> vertices, std::span<const u32> indices);
+        static std::optional<StandardMesh> tryCreate(std::span<const Vertex> vertices, std::span<const u32> indices);
+        static std::optional<StandardMesh> tryCreate(MeshData&& mesh); // wraps it if prepared
         // Shares the source's vertex/index buffers -- lossy, drops its per-instance transforms.
         static StandardMesh fromInstanced(const InstancedMesh&);
 
@@ -51,6 +74,7 @@ class StandardMesh {
         sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }
         u32 indexCount() const { return m_index_count; }
         u32 instanceCount() const { return 1; }
+        usize byteSize() const { return m_byte_size; } // GPU memory
 
     private:
         friend class InstancedMesh;
@@ -60,6 +84,7 @@ class StandardMesh {
         gpu::BufferHandle m_vertices;
         gpu::BufferHandle m_indices;
         u32 m_index_count = 0;
+        usize m_byte_size = 0;
 };
 
 static_assert(Mesh<StandardMesh>);
@@ -70,6 +95,9 @@ class InstancedMesh {
         static InstancedMesh create(std::span<const Vertex> vertices, std::span<const u32> indices);
         // Shares the source's vertex/index buffers, starts with zero instances.
         static InstancedMesh fromStandard(const StandardMesh&);
+        // Draws `mesh`'s geometry from now on, keeping the instances. Cheap: call it every
+        // frame with AssetLibrary::get() so a reloaded or evicted mesh is followed.
+        void setGeometry(const StandardMesh& mesh);
 
         sg_buffer vertexBuffer() const { return m_vertices ? *m_vertices : sg_buffer{}; }
         sg_buffer indexBuffer() const { return m_indices ? *m_indices : sg_buffer{}; }

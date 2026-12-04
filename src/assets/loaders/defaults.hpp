@@ -4,7 +4,7 @@
 
 namespace assets::loaders {
 
-// GltfAsset, Model + vector<Light> (split from GltfAsset), Texture (image file, sRGB).
+// Image files, glTF, and the loading/error fallbacks. Call again after AssetLibrary::clear().
 void registerDefaultLoaders(AssetLibrary& library);
 
 } // namespace assets::loaders

@@ -43,15 +43,18 @@
   <h4>gpu</h4>
   <a href="gpu/interop.html">CUDA interop</a>
   <a href="gpu/buffer_readback.html">BufferReadback</a>
+  <a href="gpu/resource_allocator.html">ResourceAllocator</a>
 
   <h4>scene</h4>
   <a href="scene/model.html">Model</a>
+  <a href="scene/draw.html">submitModel / resolve</a>
 
   <h4>assets</h4>
   <a href="assets/asset_library.html">AssetLibrary</a>
+  <a href="assets/job_pool.html">JobPool</a>
   <a href="assets/defaults.html">registerDefaultLoaders</a>
-  <a href="assets/gltf.html">loadGltf</a>
-  <a href="assets/image.html">loadTexture</a>
+  <a href="assets/gltf.html">glTF loader</a>
+  <a href="assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="app/application.html">Application</a>
@@ -63,6 +66,7 @@
   <h4>utils</h4>
   <a href="utils/display.html">Display</a>
   <a href="utils/video_encoder.html">VideoEncoder</a>
+  <a href="utils/frame_hooks.html">FrameHooks</a>
 </nav>
 
 <main>
@@ -78,7 +82,7 @@
 
 <div class="box">
   <div class="name">gpu/</div>
-  <div class="desc">Device primitives only: instance, physical/logical device, swapchain, buffer/texture loans via NVRHI. Never includes GLFW, never knows a window exists.</div>
+  <div class="desc">A thin ownership layer over sokol_gfx: shared resource handles, the native-handle seam, CUDA interop (<a href="gpu/interop.html">external buffers, cross-API semaphores</a>), <a href="gpu/buffer_readback.html"><code>BufferReadback</code></a> and <a href="gpu/resource_allocator.html"><code>ResourceAllocator</code></a> (VMA-sub-allocated memory for immutable buffers and images). Never knows a window exists.</div>
 </div>
 <div class="box">
   <div class="name">graphics/</div>
@@ -86,11 +90,11 @@
 </div>
 <div class="box">
   <div class="name">scene/</div>
-  <div class="desc"><a href="scene/model.html">Model</a>: a flat collection of meshes with local transforms and materials.</div>
+  <div class="desc"><a href="scene/model.html">Model</a>: a flat list of mesh + material handles with local transforms, and <a href="scene/draw.html">submitModel</a> to draw one.</div>
 </div>
 <div class="box">
   <div class="name">assets/</div>
-  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: load a file once, share it everywhere — a cache keyed by (type, canonical path) with per-type and split loaders registered at runtime. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; cgltf and stb_image are implementation details of that directory alone.</div>
+  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: every asset by handle — decoded on workers, uploaded under a per-frame budget, kept resident by scopes, evicted over a memory budget, reloaded when files change. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; cgltf and stb_image are implementation details of that directory alone.</div>
 </div>
 <div class="box">
   <div class="name">app/</div>
@@ -98,12 +102,14 @@
 </div>
 <div class="box">
   <div class="name">utils/</div>
-  <div class="desc">Cross-cutting helpers with no GPU dependency — the <code>Display</code> concept and <a href="utils/video_encoder.html"><code>VideoEncoder</code></a> (frames &rarr; ffmpeg).</div>
+  <div class="desc">Cross-cutting helpers with no GPU dependency — the <code>Display</code> concept, <a href="utils/video_encoder.html"><code>VideoEncoder</code></a> (frames &rarr; ffmpeg) and <a href="utils/frame_hooks.html"><code>FrameHooks</code></a> (per-frame work before the State&rsquo;s <code>frame()</code>).</div>
 </div>
 
 <p>
-  Dependency direction is one-way: <code>assets</code> depends on <code>scene</code> depends on
-  <code>graphics</code> depends on <code>gpu</code>; <code>app</code> depends on none of them.
+  Dependency direction is one-way: <code>assets/loaders</code> depends on <code>scene</code> depends on
+  <code>graphics</code> depends on <code>gpu</code>; <code>app</code> depends on none of them. The
+  <code>assets</code> core (library, handles, job pool) depends on nothing, so <code>scene</code> can
+  hold handles.
   Nothing lower ever includes something higher — e.g. <code>graphics/</code> never includes
   <code>cgltf.h</code>, that stays inside <code>assets/loaders/gltf.cpp</code> alone.
 </p>
@@ -111,26 +117,74 @@
 <h2 id="frame">One frame, end to end</h2>
 
 <p>
-  <code>app::Application</code> owns a worker thread running <code>graphics::Renderer</code>'s
-  own loop: <code>beginFrame()</code> → <code>renderMesh()</code> per mesh (geometry/G-buffer
-  pass) → <code>endFrame()</code> (lighting pass into an HDR target, then a sky pass fills
-  the background pixels, then <code>PostProcessChain</code> — tonemap then FXAA — narrows
-  that to the swapchain). See
-  <a href="graphics/renderer.html">Renderer</a> for the full pass breakdown and a diagram.
+  sokol_app calls <code>app::Context</code> once per frame, on the frame thread (the only thread
+  that calls <code>sg_*</code>):
+</p>
+<ol>
+  <li><strong>Frame hooks</strong> (<a href="utils/frame_hooks.html"><code>context.frameHooks()</code></a>):
+    engine work that must come first. The built-in one is
+    <a href="assets/asset_library.html#update"><code>AssetLibrary::update()</code></a>, which wraps
+    assets the decode workers finished (already in GPU memory) in sokol ids and frees evicted
+    ones.</li>
+  <li><strong>The State&rsquo;s <code>frame()</code></strong>: game logic, then drawing. A renderer
+    (<a href="graphics/renderer.html"><code>graphics::Renderer</code></a>, e.g.
+    <code>DeferredRenderer</code>: shadow cascades, G-buffer, lighting, sky, tonemap, FXAA) records
+    its passes in <code>render()</code>, and
+    <a href="graphics/presenter.html"><code>graphics::Presenter</code></a> blits the result to the
+    swapchain and calls <code>sg_commit()</code>.</li>
+</ol>
+<p>
+  Meanwhile, off the frame thread: the asset library&rsquo;s decode workers (decode, mips, and on
+  Vulkan writing GPU memory; <a href="gpu/resource_allocator.html"><code>gpu::ResourceAllocator</code></a>),
+  its library thread with <code>Threading::OwnThread</code>, and any <code>app::Worker</code>
+  (a CUDA simulation, for example).
 </p>
 
 <h2 id="build">Build system</h2>
 
 <p>
   No CMake. <code>build.cpp</code> is a C++ program using <code>buildcpp</code> (a git
-  submodule) to describe the build directly — one binary, <code>sandbox/model_test</code>,
-  no separate static libraries per module. Shaders are compiled to SPIR-V at build time
-  (<code>glslc -mfmt=c</code>) and embedded as C headers, so the binary carries its own
-  bytecode with no runtime shader loading.
+  submodule) to describe the build directly: the engine's objects (listed in
+  <code>build_recipe.hpp</code>) linked into one binary per sandbox under
+  <code>.build/bin/sandbox/</code>. <code>sokol-shdc</code> compiles
+  <code>src/graphics/shaders/engine.glsl</code> to a generated header at build time, so each
+  binary carries its own shaders. An object rebuilds when its source, a header it includes,
+  or its compile command changes (buildcpp keeps the command next to each <code>.o</code>).
 </p>
 
-<pre><code>./build -j $(nproc)   # or just: ./run
+<pre><code>./build                       # or ./run [sandbox] [args]
+GAMEENGINE_DEBUG=1 ./build    # -O0, Vulkan validation layer on by default
+GAMEENGINE_SANITIZE=1 ./build # AddressSanitizer + UBSan, into .build-asan/
+GAMEENGINE_SANITIZE=thread ./build # ThreadSanitizer, into .build-tsan/
 </code></pre>
+
+<h2 id="check">Checking a change</h2>
+
+<p>
+  <code>./check</code> says whether a change still works, and <code>./check perf</code> whether
+  it got faster or slower. Each stops at the first failure and exits non-zero.
+</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Command</th><th>Runs</th><th>Time</th></tr></thead>
+  <tbody>
+    <tr><td><code>./check</code></td><td>Three builds (normal, ASan + UBSan, ThreadSanitizer), then <code>asset_test</code> (headless checks of <code>src/assets</code>, every case under both <code>assets::Threading</code> modes) in each. No window.</td><td>seconds, after the first build</td></tr>
+    <tr><td><code>./check gpu</code></td><td>The above, plus <code>render_test</code> (a fixed scene compared pixel by pixel with <code>sandbox/render_test/golden/</code>) and <code>asset_stress</code> (levels stream in and out, in both threading modes; fails on load errors or memory not returning to its baseline), normal and under ASan; then <code>asset_stress --churn</code> (models evicted and reloaded while drawing) under the Vulkan validation layer with synchronization checks, failing on any message.</td><td>about 90 seconds</td></tr>
+    <tr><td><code>./check perf --save</code></td><td>Keeps the current build of <code>asset_stress</code> as the reference, in <code>.perf/</code> (not in git). Run it before the change.</td><td></td></tr>
+    <tr><td><code>./check perf</code></td><td>Runs the reference and the current build alternately (5 runs each, vsync off) on two workloads &mdash; 1,000 small models, and 200 models with 1024&sup2; textures &mdash; and prints each metric as better, same or worse.</td><td>about 1.5&nbsp;min</td></tr>
+  </tbody>
+</table>
+</div>
+
+<ul>
+  <li><strong>Why alternate instead of keeping saved numbers:</strong> on a desktop the same build measured 0.96&nbsp;s and then 2.1&nbsp;s to load the same level twenty minutes apart. Runs taken side by side see the same machine.</li>
+  <li>A metric is <em>worse</em> or <em>better</em> only when its median moves by more than 10% and past a small absolute floor. The single worst frame (<code>*_max</code>) varies by a third between identical runs, so it is shown but never decides the result.</li>
+  <li><code>render_test</code> fails when more than 0.2% of pixels differ by more than 8 levels in a channel, and writes the frame and a difference image to <code>.build/render_test/</code>. After an intended visual change, <code>./run render_test --update</code> saves the new golden image; commit it with the change. A different GPU or driver may need that once too.</li>
+  <li>Windowed tests run ASan without leak checks: the GPU driver and dbus leak at exit in ways LeakSanitizer can&rsquo;t suppress. <code>asset_test</code> keeps them.</li>
+  <li>ThreadSanitizer runs <code>asset_test</code> only: NVIDIA&rsquo;s driver threads crash inside TSan&rsquo;s allocator before a windowed test draws its first frame.</li>
+  <li><code>render_test</code> is Vulkan only (it reads frames back through <code>graphics::Recorder</code>); on macOS <code>./check gpu</code> skips it.</li>
+</ul>
 
 <h2 id="conventions">Conventions worth knowing before editing</h2>
 

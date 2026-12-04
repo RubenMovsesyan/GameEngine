@@ -1,34 +1,83 @@
 #include <graphics/primitives/scene/mesh.hpp>
 
+#include <rlog.h>
+
 namespace graphics::primitives::scene {
 
 namespace {
 
-gpu::BufferHandle makeVertexBuffer(std::span<const Vertex> vertices, const char* label) {
+sg_buffer_desc vertexBufferDesc(std::span<const Vertex> vertices, const char* label) {
     sg_buffer_desc desc = {};
     desc.size = vertices.size_bytes();
     desc.usage.vertex_buffer = true;
     desc.data = sg_range{vertices.data(), vertices.size_bytes()};
     desc.label = label;
-    return gpu::makeBuffer(desc);
+    return desc;
 }
 
-gpu::BufferHandle makeIndexBuffer(std::span<const u32> indices, const char* label) {
+sg_buffer_desc indexBufferDesc(std::span<const u32> indices, const char* label) {
     sg_buffer_desc desc = {};
     desc.size = indices.size_bytes();
     desc.usage.index_buffer = true;
     desc.data = sg_range{indices.data(), indices.size_bytes()};
     desc.label = label;
-    return gpu::makeBuffer(desc);
+    return desc;
 }
 
 } // namespace
 
-StandardMesh StandardMesh::create(std::span<const Vertex> vertices, std::span<const u32> indices) {
+void prepareUpload(MeshData& mesh) {
+    if (mesh.prepared_vertices || mesh.vertices.empty() || mesh.indices.empty()) {
+        return;
+    }
+    gpu::PreparedBuffer vertices = gpu::prepareBuffer(vertexBufferDesc(mesh.vertices, "mesh vertex buffer"));
+    gpu::PreparedBuffer indices = vertices ? gpu::prepareBuffer(indexBufferDesc(mesh.indices, "mesh index buffer")) : gpu::PreparedBuffer{};
+    if (!vertices || !indices) {
+        return; // both or neither; an unused one frees itself
+    }
+    mesh.prepared_vertices = std::move(vertices);
+    mesh.prepared_indices = std::move(indices);
+    mesh.prepared_index_count = static_cast<u32>(mesh.indices.size());
+    mesh.prepared_bytes = mesh.byteSize();
+    mesh.vertices = {};
+    mesh.indices = {};
+}
+
+std::optional<StandardMesh> StandardMesh::tryCreate(MeshData&& data) {
+    if (!data.prepared_vertices) {
+        return tryCreate(data.vertices, data.indices);
+    }
     StandardMesh mesh;
-    mesh.m_vertices = makeVertexBuffer(vertices, "mesh vertex buffer");
-    mesh.m_indices = makeIndexBuffer(indices, "mesh index buffer");
+    mesh.m_vertices = gpu::tryMakeBuffer(std::move(data.prepared_vertices));
+    mesh.m_indices = gpu::tryMakeBuffer(std::move(data.prepared_indices));
+    mesh.m_index_count = data.prepared_index_count;
+    mesh.m_byte_size = data.prepared_bytes;
+    if (mesh.m_vertices == nullptr || mesh.m_indices == nullptr) {
+        return std::nullopt;
+    }
+    return mesh;
+}
+
+StandardMesh StandardMesh::create(std::span<const Vertex> vertices, std::span<const u32> indices) {
+    std::optional<StandardMesh> mesh = tryCreate(vertices, indices);
+    if (!mesh) {
+        RLOG(LL_FATAL, "mesh: could not create a mesh of %zu vertices, %zu indices", vertices.size(), indices.size());
+    }
+    return std::move(*mesh);
+}
+
+std::optional<StandardMesh> StandardMesh::tryCreate(std::span<const Vertex> vertices, std::span<const u32> indices) {
+    if (vertices.empty() || indices.empty()) {
+        return std::nullopt;
+    }
+    StandardMesh mesh;
+    mesh.m_vertices = gpu::tryMakeBuffer(vertexBufferDesc(vertices, "mesh vertex buffer"));
+    mesh.m_indices = gpu::tryMakeBuffer(indexBufferDesc(indices, "mesh index buffer"));
     mesh.m_index_count = static_cast<u32>(indices.size());
+    mesh.m_byte_size = vertices.size_bytes() + indices.size_bytes();
+    if (mesh.m_vertices == nullptr || mesh.m_indices == nullptr) {
+        return std::nullopt;
+    }
     return mesh;
 }
 
@@ -40,10 +89,16 @@ StandardMesh StandardMesh::fromInstanced(const InstancedMesh& other) {
     return mesh;
 }
 
+void InstancedMesh::setGeometry(const StandardMesh& mesh) {
+    m_vertices = mesh.m_vertices;
+    m_indices = mesh.m_indices;
+    m_index_count = mesh.m_index_count;
+}
+
 InstancedMesh InstancedMesh::create(std::span<const Vertex> vertices, std::span<const u32> indices) {
     InstancedMesh mesh;
-    mesh.m_vertices = makeVertexBuffer(vertices, "instanced mesh vertex buffer");
-    mesh.m_indices = makeIndexBuffer(indices, "instanced mesh index buffer");
+    mesh.m_vertices = gpu::makeBuffer(vertexBufferDesc(vertices, "instanced mesh vertex buffer"));
+    mesh.m_indices = gpu::makeBuffer(indexBufferDesc(indices, "instanced mesh index buffer"));
     mesh.m_index_count = static_cast<u32>(indices.size());
     return mesh;
 }

@@ -12,16 +12,21 @@ external/   third-party dependencies, one submodule per directory (see external/
 docs/       system overview + the stylesheet every module's docs share
 roadmap/    scratch backlog of planned work, pre project-management-system
 src/gpu/    the sokol_gfx context, resource handles, the native-handle seam, CUDA interop,
-            and BufferReadback (GPU -> CPU copies of storage buffers, Vulkan)
+            BufferReadback (GPU -> CPU copies of storage buffers, Vulkan) and ResourceAllocator
+            (VMA: sub-allocated memory for immutable buffers/images, written by the decode
+            workers via gpu::prepare*, Vulkan)
 src/graphics/  the graphics engine -- the Renderer concept, Presenter and Recorder at the root, then:
   primitives/scene/  pipeline-agnostic scene types (Mesh, Material, Texture, Camera, Frustum, Skybox, Light, PointInstance)
   primitives/pass/   GPU-pass building blocks (RenderTarget, FullscreenPass, Tonemap/Fxaa, DebugDraw, shadow cascades, LightManager)
   renderers/         whole rendering strategies (DeferredRenderer, PointRenderer, ClearRenderer)
-src/scene/  Model (meshes + local transforms + materials)
-src/assets/ AssetLibrary (load once, share by path) + built-in loaders in loaders/ (glTF, image)
+src/scene/  Model + Material assets (handles + local transforms), submitModel/resolve to draw them
+src/assets/ AssetLibrary (handles, scopes, budgets, hot reload), JobPool + built-in loaders in loaders/ (glTF, image)
 src/app/    Application<State> (owns the State + frame loop) over Context (window, input, workers)
-src/utils/  small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg)
-sandbox/    test executables
+src/utils/  small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg, FrameHooks:
+            per-frame work run before the State's frame())
+sandbox/    test executables (sandbox/common/: generated test assets shared between them)
+tools/      helper scripts (perf_compare.py, used by ./check perf)
+check       the test command: ./check, ./check gpu, ./check perf (see "Checking a change")
 ```
 
 `src/gpu/` is a thin ownership layer over sokol, not a framework — no base class to
@@ -58,8 +63,23 @@ call `sg_*`.** It may drive CUDA and share a buffer with the renderer through th
 `gpu::SharedInstanceBuffer` handshake, but the sokol rendering path stays in `frame()`.
 `Application` starts workers after the State's constructor and stops + joins them (via
 `workerShouldStop()`) before destroying the State, so a worker's GPU teardown finishes while
-the context is still up. Work that needs both (texture loading) decodes on a worker and
-uploads from `frame()`; see `graphics::Texture::drainUploads`.
+the context is still up. Work that needs both (asset loading) decodes on `assets::AssetLibrary`'s
+workers and uploads from `AssetLibrary::update()`, once per frame before drawing -- by itself when
+the library is built with `context.frameHooks()`, by hand when built without (tools, tests). On
+Vulkan the workers also write textures and meshes straight into GPU memory (`gpu::prepareImage` /
+`prepareBuffer`: host image copy, resizable BAR; native Vulkan + VMA, never `sg_*`), and
+`update()` only wraps them in sokol ids (`gpu::tryMake*(Prepared&&)`). Asset
+*requests* (`load`, scopes, `get`) are safe from any thread; `LibraryConfig::threading` picks
+whether the library's bookkeeping runs inside `update()` (`FrameThread`, the default: no extra
+thread, for light games) or on a library thread of its own (`OwnThread`, for heavy streaming).
+Uploads and frees stay in `update()` either way.
+
+**Game code refers to assets by `assets::AssetHandle<T>`, never by pointer or `shared_ptr`.**
+A handle does not own: an `assets::Scope` (a level, a world cell) keeps assets resident. Loading
+never blocks and a bad file is never fatal — `get()` returns a fallback. `get()` returns an
+`AssetRef<T>` (a read lock on that one asset) and `getMut()` an `AssetMut<T>` (its write lock);
+keep either for a short scope, never across an `update()`. New asset types register a decoder (any thread, no `sg_*`) and an
+uploader (frame thread); see `docs/assets/asset_library.html`.
 
 **An app is a State type handed to `app::Application<S>`.** `S` must satisfy `app::AppState`:
 an `explicit S(app::Context&)` (init: GPU up, register workers, parse
@@ -67,7 +87,12 @@ an `explicit S(app::Context&)` (init: GPU up, register workers, parse
 cleanup. Application owns the State for exactly as long as the GPU is up, so members that
 hold GPU handles are plain members — no `std::optional` + `emplace` dance. The State,
 workers and helpers take `app::Context&` (the non-template base: window, input, DebugUI,
-workers, quit), never `Application<S>&`. The sandboxes still keep their GPU members in
+workers, quit, frame hooks), never `Application<S>&`. Engine work that must run every frame
+before `frame()` registers with `context.frameHooks()` (`utils::FrameHooks`; `app::Context`
+runs it first each frame) and holds the returned Handle itself, so destroying the system
+unregisters it. Build the library as `assets(context.frameHooks())` and never call `update()`
+yourself; a loading screen raises `upload_ms` or calls `Scope::wait()` instead of pausing it
+(`setAutoUpdate(false)` is the manual escape hatch). The sandboxes still keep their GPU members in
 `std::optional` from before; new code shouldn't.
 
 **Every module gets a `docs/` page** — an HTML page (dark mode) explaining how that module
@@ -83,21 +108,54 @@ headers (`libx11`, `libxi`, `libxcursor`). macOS (Metal) needs only the Xcode co
 tools; `build_recipe.hpp` switches on `__APPLE__`: Metal/MetalKit/QuartzCore/Cocoa frameworks, the
 `osx_arm64` sokol-shdc, `metal_macos` shaders, no CUDA. **The Metal build leaves out the
 Vulkan-only code** -- `external_buffer`, `cross_semaphore`, `cuda_interop`,
-`shared_instance_buffer`, `buffer_readback`, and so `graphics::Recorder` and
-`sandbox/recorder_test` -- until their Metal versions land (`roadmap/metal-backend.md`).
+`shared_instance_buffer`, `buffer_readback`, and so `graphics::Recorder`,
+`sandbox/recorder_test` and `sandbox/render_test` -- until their Metal versions land (`roadmap/metal-backend.md`).
 
 ```sh
 clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
 ./build                                 # every time after
 ./run --model <path>.glb                # build, then launch the model sandbox
 ./run point_test                        # the emissive-point sandbox (./run <name> picks it)
+./run asset_test                        # headless checks of src/assets (no window); non-zero on failure
+./run asset_stress                      # streams generated levels in and out; non-zero on failure
+./run render_test [--update]            # a fixed scene vs. its golden image; --update saves a new one
+GAMEENGINE_DEBUG=1 ./build              # -O0, Vulkan validation layer on; the default is -O2 -g with asserts
+GAMEENGINE_SANITIZE=1 ./build           # ASan + UBSan, into .build-asan/ (the normal build is untouched)
+GAMEENGINE_SANITIZE=thread ./build      # ThreadSanitizer, into .build-tsan/ (asset_test only: NVIDIA's driver crashes under TSan)
 ```
+
+Runtime switches (environment, any build): `GAMEENGINE_VK_VALIDATION=0/1` (the Vulkan
+validation layer; off by default because it made frames and uploads several times slower),
+`GAMEENGINE_VSYNC=0/1` (off for timing anything, or frames measure the display's refresh),
+`GAMEENGINE_VMA=0/1` (on by default; off gives every buffer/image sokol's own allocation again,
+for A/B timing or a misbehaving driver), `GAMEENGINE_WORKER_UPLOADS=0/1` (on by default; off
+keeps VMA but uploads everything on the frame thread again, and the default `upload_ms` goes
+back from 0.5 to 2 ms). **TODO: Metal** has no worker uploads yet (`roadmap/async-gpu-upload.md` step 7).
 
 `./build` rebuilds itself when `build.cpp` or `buildcpp/build.hpp` changes, and writes
 `compile_commands.json`. Artifacts land in `.build/`.
 
+An object rebuilds when its source, an included header, or its compile command (flags,
+defines, include paths) changes; buildcpp keeps each object's command in `<object>.o.cmd`.
+
 Adding a source file means adding a line to `engine_sources` in `build_recipe.hpp` — there is no
 globbing.
+
+## Checking a change
+
+```sh
+./check               # build + ASan + TSan builds, asset_test in all three (no window, seconds)
+./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
+                      #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
+./check perf --save   # before a change: keep this build as the perf reference (.perf/)
+./check perf          # after: reference and current alternate run by run; better/same/worse
+```
+
+Run `./check` (or `./check gpu` for anything that renders or uploads) before committing.
+Use `./check perf` for anything that could change speed, and quote its table. Don't compare
+timings taken minutes apart: the same build has measured 2x apart on this desktop. A change
+that alters the picture on purpose needs `./run render_test --update` and the new golden image
+committed with it. See docs/index.html#check.
 
 ## Shaders
 
@@ -146,8 +204,17 @@ Resources sharing a name across programs must share a binding. Use the generated
   native-handle accessor; the fork adds `sg_vk_query_buffer_info` /
   `sg_vk_query_device_info`, a `sg_buffer_desc.vk_external_memory` opt-in (exportable
   dedicated memory), `VK_BUFFER_USAGE_TRANSFER_SRC_BIT` on storage buffers (so
-  `gpu::BufferReadback` can copy them to the CPU), and the two external-memory/-semaphore
-  FD device extensions in `sokol_app.h`. Every change is fenced with a `GameEngine fork` comment. Inside the
+  `gpu::BufferReadback` can copy them to the CPU), the two external-memory/-semaphore
+  FD device extensions in `sokol_app.h`, an opt-in Vulkan validation layer
+  (`sapp_desc.vulkan_validation`; upstream always loads it when asserts are on), and new
+  immutable buffers/images uploading through the per-frame streaming staging buffer instead
+  of a submit + `vkQueueWaitIdle` per chunk and mip level (`_sg_vk_stream_init_*`), and
+  Vulkan injection: `sg_image_desc.vk_image` / `sg_buffer_desc.vk_buffer` (with data, sokol
+  uploads it; without, it must already be filled and readable), `sg_vk_image_create_info` /
+  `sg_vk_buffer_create_info` (the create info sokol would use) and `sg_vk_defer_release` (run
+  a release on sokol's deferred-destruction queue), and opt-in `VK_EXT_host_image_copy` in
+  `sokol_app.h` (`sapp_desc.vulkan_host_image_copy`, reported in
+  `sapp_get_environment().vulkan.host_image_copy`) -- what `gpu::ResourceAllocator` builds on. Every change is fenced with a `GameEngine fork` comment. Inside the
   submodule, `origin` is the fork and `upstream` is `floooh/sokol`. **Pivot away the moment
   upstream sokol grows first-class external-memory support** — repoint `.gitmodules` at
   `floooh/sokol`, bump the pin, adapt `src/gpu/`.

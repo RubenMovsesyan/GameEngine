@@ -36,9 +36,10 @@
 
   <h4>assets</h4>
   <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
-  <a href="../assets/gltf.html">loadGltf</a>
-  <a href="../assets/image.html">loadTexture</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -50,147 +51,55 @@
   <h4>utils</h4>
   <a href="../utils/display.html">Display</a>
   <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
 </nav>
 
 <main>
 
 <h1><code>scene::Model</code></h1>
-<p class="lede">A flat collection of meshes, each with its own local transform and material, plus one world placement for the whole group. Geometry only — no lights, no Camera or Renderer knowledge.</p>
+<p class="lede">A flat list of mesh + material handles with local transforms. Owns no GPU memory.</p>
 
 <h2>Role</h2>
-<p>
-  Pure data — <code>Model</code> has no <code>render()</code> method and never mentions
-  <code>Camera</code> or <code>Renderer</code>. Culling and submission are the caller's
-  job: for each part, combine <code>model.world_transform * part.transform</code>, decide
-  visibility against whatever <a href="../graphics/frustum.html"><code>Frustum</code></a>
-  the caller is culling with, and call
-  <a href="../graphics/renderer.html"><code>Renderer::submit()</code></a>. See
-  <code>submitScene()</code> in <code>sandbox/model_test/model_test.cpp</code> for the reference
-  loop — that function, not <code>Model</code> or <code>Camera</code>, is what ties "a
-  group of models" to "a camera" for one frame. No node hierarchy or scene graph beyond
-  the flat part list — see <a href="../assets/gltf.html">loadGltf</a> for how a glTF node
-  tree collapses into it. Each part can independently be a <code>StandardMesh</code> or an
-  <code>InstancedMesh</code> — see <a href="../graphics/material.html">Material</a>
-  <a href="../graphics/mesh.html">Mesh</a>.
-</p>
+<p>What a model file becomes. Shared by everything that draws it, so it carries no placement: the caller supplies one to <a href="draw.html">submitModel</a>.</p>
 
 <h2>Depends on / depended on by</h2>
-<p>
-  Depends on <a href="../graphics/mesh.html"><code>graphics::primitives::scene::Mesh</code></a> (the concept,
-  <code>StandardMesh</code>, <code>InstancedMesh</code>) and
-  <a href="../graphics/material.html"><code>Material</code></a> only — no
-  <code>Renderer</code>, no <code>Camera</code>. Built by <code>assets::loaders::loadGltf</code>,
-  inside a <code>GltfAsset</code> (one per glTF scene root node that contributes a mesh).
-  Usually obtained as one shared, merged <code>Model</code> via
-  <a href="../assets/asset_library.html"><code>AssetLibrary::load&lt;scene::Model&gt;(path)</code></a>,
-  so every user of a file draws the same instance. Iterate it read-only with
-  <code>parts()</code>.
-</p>
+<p>Handles from <a href="../assets/asset_library.html">AssetLibrary</a>; produced by the <a href="../assets/gltf.html">glTF loader</a>.</p>
 
 <h2>Public API</h2>
 <pre><code>struct ModelPart {
-    std::variant&lt;graphics::primitives::scene::StandardMesh, graphics::primitives::scene::InstancedMesh&gt; mesh;
-    Eigen::Matrix4f transform;        // local to the model's own origin
-    graphics::primitives::scene::Material material;
-    Eigen::AlignedBox3f local_bounds; // mesh-space AABB, pre-transform; for frustum culling
+    assets::AssetHandle&lt;graphics::primitives::scene::StandardMesh&gt; mesh;
+    assets::AssetHandle&lt;Material&gt; material;
+    Eigen::Matrix4f transform = Eigen::Matrix4f::Identity(); // local to the model&#x27;s own origin
+    Eigen::AlignedBox3f local_bounds;                        // mesh-space AABB (pre-transform); for frustum culling
+};
 
-    void convertToStandard();    // shares buffers, no re-upload; warns and no-ops if already that kind
-    void convertToInstanced();   // lossy for the reverse direction -- see graphics::primitives::scene::Mesh
+// Flat list of mesh + material pairs, shared by everything that draws it: placement is the
+// caller&#x27;s. Handles only, so it is cheap to copy and owns no GPU memory.
+struct Model {
+    std::vector&lt;ModelPart&gt; parts;
 };
 
 // Transform the 8 local corners and re-fit; loose for a rotated box but never smaller than true.
-Eigen::AlignedBox3f worldBounds(const Eigen::Matrix4f& world_matrix, const Eigen::AlignedBox3f& local);
-
-class Model {
-    // Placed on top of every part's own transform by the caller. Identity by default --
-    // a Model with no placement set renders exactly where its parts' transforms already put it.
-    Eigen::Matrix4f world_transform = Eigen::Matrix4f::Identity();
-
-    template &lt;graphics::primitives::scene::Mesh T&gt;
-    void addPart(T mesh, Eigen::Matrix4f transform, graphics::primitives::scene::Material material, Eigen::AlignedBox3f local_bounds);
-
-    u32 partCount() const;
-    std::vector&lt;ModelPart&gt;& mutableParts();
+Eigen::AlignedBox3f worldBounds(const Eigen::Matrix4f&amp; world_matrix, const Eigen::AlignedBox3f&amp; local);</code></pre>
+<pre><code>// The material asset: texture handles plus glTF metallic-roughness factors. resolve() turns it
+// into the graphics::primitives::scene::Material a renderer takes.
+struct Material {
+    assets::AssetHandle&lt;graphics::primitives::scene::Texture&gt; base_color_texture; // null = none
+    assets::AssetHandle&lt;graphics::primitives::scene::Texture&gt; metallic_roughness_texture;
+    Eigen::Vector4f base_color_factor{1.0f, 1.0f, 1.0f, 1.0f};
+    f32 metallic_factor = 1.0f;
+    f32 roughness_factor = 1.0f;
 };</code></pre>
 
 <h2>Worth knowing</h2>
 <ul>
-  <li>
-    <strong>Meshes only, deliberately.</strong> An earlier version of this class also
-    held <code>Light</code>s directly, which didn't make sense — a light illuminates a
-    model, it isn't a kind of geometry. A later version wrapped <code>Model</code>s and
-    <code>Light</code>s together in a <code>scene::Scene</code>, which turned out to buy
-    nothing either — every load produced exactly one <code>Model</code>, so the wrapper
-    just added a layer around a list that was already the right shape.
-    <a href="../assets/gltf.html">loadGltf</a> now returns a <code>GltfAsset</code>
-    holding <code>std::vector&lt;Model&gt;</code> and <code>std::vector&lt;Light&gt;</code>.
-  </li>
-  <li>No static factory — unlike <code>Mesh</code>/<code>Surface</code>, <code>Model</code> doesn't allocate any GPU resource itself, it just aggregates already-created meshes, so ordinary construction + <code>addPart()</code> is enough.</li>
-  <li>
-    <strong><code>addPart&lt;T&gt;()</code> is templated, constrained by <code>graphics::primitives::scene::Mesh</code>,
-    and explicitly instantiated</strong> for <code>StandardMesh</code>/<code>InstancedMesh</code>
-    in <code>model.cpp</code> — same pattern as <code>Renderer::renderMesh&lt;T&gt;()</code>. Keeps
-    the real function body out of the header while still accepting either mesh kind at the call
-    site; a third <code>Mesh</code>-satisfying type would need its own explicit instantiation line
-    added. Its trailing <code>local_bounds</code> is the mesh-space AABB
-    <a href="../assets/gltf.html">loadGltf</a> computes per primitive (from the glTF
-    <code>POSITION</code> accessor's declared <code>min</code>/<code>max</code>, or a
-    vertex scan when those are absent).
-  </li>
-  <li>
-    <strong>Culling lives in the caller's loop, not on <code>Model</code>.</strong>
-    <code>worldBounds()</code> (a free function, promoted out of a caller's private
-    helper) transforms the eight local corners by
-    <code>model.world_transform * part.transform</code> and re-fits an axis-aligned box
-    around them — loose for a rotated box but never smaller than the true bounds, so it
-    never culls something visible. <code>submitScene()</code> in
-    <code>sandbox/model_test/model_test.cpp</code> is the reference: it only culls
-    <code>StandardMesh</code> parts against
-    <a href="../graphics/frustum.html"><code>Frustum::intersects()</code></a>;
-    <code>InstancedMesh</code> parts are always submitted, since their per-instance
-    transforms live in the instance buffer and aren't culled yet, so one part's AABB
-    can't stand in for the whole grid.
-  </li>
-  <li>
-    <strong><code>mutableParts()</code> returns <code>ModelPart&amp;</code>, not
-    <code>const</code></strong> — a caller submitting an <code>InstancedMesh</code> part
-    needs mutable access so it can upload a dirty instance buffer and clear the flag
-    (<code>InstancedMesh::uploadIfDirty()</code>) before drawing.
-    <code>StandardMesh</code> parts pay the same non-<code>const</code> requirement for
-    free even though they never actually mutate.
-  </li>
-  <li>
-    Dispatching to the right <code>Renderer::submit&lt;T&gt;()</code> instantiation happens
-    via <code>std::visit</code> over <code>ModelPart::mesh</code> with a generic lambda in
-    the caller's loop — the compiler picks the right template instantiation per
-    alternative, no manual type switch needed.
-  </li>
-  <li>
-    <strong><code>material</code> is always present and rides along, untouched by
-    <code>Model</code> itself.</strong> <code>addPart()</code>'s trailing
-    <code>Material</code> parameter has no default — building one needs a
-    <code>gpu::Device</code>, so unlike the old
-    <code>std::optional&lt;Texture&gt; = std::nullopt</code> shape, there's no
-    device-free default to fall back to. <code>assets::loaders::loadGltf</code> is the only
-    caller and always builds a real one via <code>loadMaterial()</code>, including for
-    a primitive with no glTF material at all (defaults, both textures absent). Whatever
-    the <code>Material</code> holds just gets forwarded into
-    <code>Renderer::renderMesh()</code> during <code>render()</code> — optionality (a
-    texture present or not, still background-loading or not) lives entirely inside
-    <code>Material</code>/<code>Texture</code> now, one level down from
-    <code>Model</code>.
-  </li>
-  <li>
-    <strong>No CPU-side vertex/index retention.</strong> <code>convertToStandard()</code>/
-    <code>convertToInstanced()</code> reuse the existing GPU buffers rather than rebuilding from
-    original geometry (which <code>ModelPart</code> doesn't keep a copy of) — see
-    <a href="../graphics/mesh.html"><code>StandardMesh::fromInstanced()</code>/<code>InstancedMesh::fromStandard()</code></a>.
-    Converting instanced → standard therefore drops the per-instance transform list; there's no
-    way to recover it afterward.
-  </li>
+  <li><code>scene::Material</code> is the asset (texture handles); <a href="../graphics/material.html"><code>graphics::primitives::scene::Material</code></a> is what a renderer draws with (texture views). <a href="draw.html"><code>resolve()</code></a> goes from one to the other each frame, which is how textures stream in and reload without touching the model.</li>
+  <li>A part&rsquo;s mesh may not be uploaded yet even though the model is <code>Ready</code>; <code>get(part.mesh)</code> is then <code>nullptr</code>.</li>
+  <li><code>worldBounds()</code> transforms all 8 corners and re-fits: loose for a rotated box, never too small.</li>
+  <li>For instancing, build an <a href="../graphics/mesh.html">InstancedMesh</a> from a part&rsquo;s mesh and call <code>setGeometry()</code> each frame.</li>
 </ul>
 
-<footer>Source: <code>src/scene/model.hpp</code>, <code>src/scene/model.cpp</code></footer>
+<footer>Source: <code>src/scene/model.hpp</code>, <code>src/scene/model.cpp</code>, <code>src/scene/material.hpp</code></footer>
 
 </main>
 </div>

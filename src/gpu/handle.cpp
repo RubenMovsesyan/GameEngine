@@ -1,39 +1,142 @@
 #include <gpu/handle.hpp>
 
+#if !defined(GAMEENGINE_METAL)
+#include <gpu/resource_allocator.hpp>
+#endif
+
 #include <rlog.h>
 
 namespace gpu {
 
 namespace {
 
-// One shared_ptr factory per resource kind: allocate the id, hand back a handle whose
-// deleter destroys it. sg_make_* never returns a null id -- a failed allocation comes back
-// in an invalid state, which the validation layer reports.
-template <typename Handle, typename Id, typename Desc, Id (*Make)(const Desc*), void (*Destroy)(Id)>
-Handle makeResource(const Desc& desc) {
-    Id id = Make(&desc);
+// One shared_ptr factory per resource kind: allocate the id, hand back a handle whose deleter
+// destroys it. An exhausted pool gives an invalid id; anything else that failed, a FAILED state.
+template <typename Handle, typename Id, typename Desc, Id (*Make)(const Desc*), sg_resource_state (*Query)(Id), void (*Destroy)(Id)>
+Handle tryMakeResource(const Desc& desc, const char* kind) {
+    const Id id = Make(&desc);
+    if (id.id == SG_INVALID_ID || Query(id) == SG_RESOURCESTATE_FAILED) {
+        RLOG(LL_ERROR, "gpu: could not create %s \"%s\"", kind, desc.label != nullptr ? desc.label : "");
+        if (id.id != SG_INVALID_ID) {
+            Destroy(id);
+        }
+        return nullptr;
+    }
     return Handle(new Id(id), [](const Id* owned) {
         Destroy(*owned);
         delete owned;
     });
 }
 
+template <typename Handle>
+Handle orFatal(Handle handle, const char* kind) {
+    if (handle == nullptr) {
+        RLOG(LL_FATAL, "gpu: %s creation failed; raise app::Context::Config::gpu if a pool is exhausted", kind);
+    }
+    return handle;
+}
+
 } // namespace
 
+BufferHandle tryMakeBuffer(const sg_buffer_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    // Immutable meshes and the like: sub-allocated memory (see ResourceAllocator).
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && ResourceAllocator::handles(desc)) {
+        if (BufferHandle buffer = allocator->tryMakeBuffer(desc)) {
+            return buffer;
+        }
+    }
+#endif
+    return tryMakeResource<BufferHandle, sg_buffer, sg_buffer_desc, sg_make_buffer, sg_query_buffer_state, sg_destroy_buffer>(desc, "buffer");
+}
+
+ImageHandle tryMakeImage(const sg_image_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    // Textures: sub-allocated memory (see ResourceAllocator).
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && ResourceAllocator::handles(desc)) {
+        if (ImageHandle image = allocator->tryMakeImage(desc)) {
+            return image;
+        }
+    }
+#endif
+    return tryMakeResource<ImageHandle, sg_image, sg_image_desc, sg_make_image, sg_query_image_state, sg_destroy_image>(desc, "image");
+}
+
+PreparedBuffer prepareBuffer([[maybe_unused]] const sg_buffer_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr) {
+        return allocator->prepareBuffer(desc);
+    }
+#endif
+    return {};
+}
+
+PreparedImage prepareImage([[maybe_unused]] const sg_image_desc& desc) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr) {
+        return allocator->prepareImage(desc);
+    }
+#endif
+    return {};
+}
+
+BufferHandle tryMakeBuffer([[maybe_unused]] PreparedBuffer&& prepared) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && prepared) {
+        return allocator->wrap(std::move(prepared));
+    }
+#endif
+    RLOG(LL_ERROR, "gpu: no prepared buffer to wrap");
+    return nullptr;
+}
+
+ImageHandle tryMakeImage([[maybe_unused]] PreparedImage&& prepared) {
+#if !defined(GAMEENGINE_METAL)
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr && prepared) {
+        return allocator->wrap(std::move(prepared));
+    }
+#endif
+    RLOG(LL_ERROR, "gpu: no prepared image to wrap");
+    return nullptr;
+}
+
+bool workerUploads() {
+#if !defined(GAMEENGINE_METAL)
+    const ResourceAllocator* allocator = ResourceAllocator::active();
+    return allocator != nullptr && allocator->prepares();
+#else
+    return false;
+#endif
+}
+
+namespace detail {
+void discardPrepared([[maybe_unused]] void* memory) {
+#if !defined(GAMEENGINE_METAL)
+    ResourceAllocator::discard(memory);
+#endif
+}
+} // namespace detail
+
+ViewHandle tryMakeView(const sg_view_desc& desc) {
+    return tryMakeResource<ViewHandle, sg_view, sg_view_desc, sg_make_view, sg_query_view_state, sg_destroy_view>(desc, "view");
+}
+
 BufferHandle makeBuffer(const sg_buffer_desc& desc) {
-    return makeResource<BufferHandle, sg_buffer, sg_buffer_desc, sg_make_buffer, sg_destroy_buffer>(desc);
+    return orFatal(tryMakeBuffer(desc), "buffer");
 }
 
 ImageHandle makeImage(const sg_image_desc& desc) {
-    return makeResource<ImageHandle, sg_image, sg_image_desc, sg_make_image, sg_destroy_image>(desc);
+    return orFatal(tryMakeImage(desc), "image");
 }
 
 SamplerHandle makeSampler(const sg_sampler_desc& desc) {
-    return makeResource<SamplerHandle, sg_sampler, sg_sampler_desc, sg_make_sampler, sg_destroy_sampler>(desc);
+    return orFatal(
+        tryMakeResource<SamplerHandle, sg_sampler, sg_sampler_desc, sg_make_sampler, sg_query_sampler_state, sg_destroy_sampler>(desc, "sampler"), "sampler"
+    );
 }
 
 ViewHandle makeView(const sg_view_desc& desc) {
-    return makeResource<ViewHandle, sg_view, sg_view_desc, sg_make_view, sg_destroy_view>(desc);
+    return orFatal(tryMakeView(desc), "view");
 }
 
 std::optional<NativeHandle> nativeHandle(sg_buffer buffer) {

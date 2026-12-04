@@ -2,54 +2,66 @@
 
 #include <gpu/handle.hpp>
 
-#include <functional>
-#include <memory>
-#include <shared_mutex>
+#include <array>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace graphics::primitives::scene {
 
-struct DecodedPixels {
-    std::vector<u8> pixels; // tightly packed RGBA8
+// CPU-side pixels, ready to upload. Any sokol format, block-compressed ones included; mip
+// levels back to back in `bytes`, largest first. Built on any thread.
+struct PixelData {
+    struct Level {
+        usize offset = 0;
+        usize size = 0;
+    };
+
+    sg_pixel_format format = SG_PIXELFORMAT_RGBA8;
     u32 width = 0;
     u32 height = 0;
+    std::vector<u8> bytes;
+    std::vector<Level> levels;
+    // Set by prepareUpload(): the GPU image already holds the pixels, and `bytes` is freed.
+    gpu::PreparedImage prepared;
+    usize prepared_bytes = 0;
+
+    usize byteSize() const { return bytes.size(); } // CPU memory still waiting to upload
 };
 
-// A GPU-resident 2D texture, cheap to copy/move (backed by a shared_ptr).
+// Any thread (a decode worker): creates the GPU image and writes the pixels into it now, so
+// Texture::tryCreate() on the frame thread only wraps it. Leaves `pixels` as it was when the
+// device can't (see gpu::prepareImage); tryCreate() then uploads it the usual way.
+void prepareUpload(PixelData& pixels);
+
+// A GPU-resident 2D texture. Copies share the same image.
 class Texture {
     public:
+        // Failure is fatal in create(), nullopt in tryCreate().
         static Texture create(std::span<const u8> pixels, u32 width, u32 height, sg_pixel_format format = SG_PIXELFORMAT_RGBA8);
-        static Texture createPlaceholder(); // 2x2 fuchsia/black checkerboard, synchronous
+        static std::optional<Texture> tryCreate(PixelData&& pixels);
 
-        // Returns createPlaceholder() immediately and decodes on a detached thread. sokol_gfx
-        // is single-threaded, so the decoded pixels are queued and uploaded by drainUploads().
-        static Texture loadAsyncThread(std::function<DecodedPixels()> decode, sg_pixel_format format = SG_PIXELFORMAT_RGBA8);
+        static Texture solid(std::array<u8, 4> rgba); // 1x1
+        static Texture checkerboard();                // 2x2 fuchsia/black: "this failed to load"
 
-        // Uploads everything decoded since the last call, swapping each placeholder for the
-        // real image. Call once per frame from the thread that owns the sokol_gfx context.
-        static void drainUploads();
-
-        sg_image image() const;
+        sg_image image() const { return m_image ? *m_image : sg_image{}; }
         // Texture view, bound straight into sg_bindings.views[].
-        sg_view view() const;
-        u32 width() const;
-        u32 height() const;
-        bool isReady() const; // false while still showing the placeholder
+        sg_view view() const { return m_view ? *m_view : sg_view{}; }
+        u32 width() const { return m_width; }
+        u32 height() const { return m_height; }
+        u32 mipLevels() const { return m_mip_levels; }
+        usize byteSize() const { return m_byte_size; } // GPU memory
 
     private:
-        struct State {
-            std::shared_mutex mutex;
-            gpu::ImageHandle image;
-            gpu::ViewHandle view;
-            u32 width = 0;
-            u32 height = 0;
-            bool ready = false;
-        };
+        Texture() = default;
+        static std::optional<Texture> withView(gpu::ImageHandle image); // adds the texture view
 
-        Texture();
-
-        std::shared_ptr<State> m_state;
+        gpu::ImageHandle m_image;
+        gpu::ViewHandle m_view;
+        u32 m_width = 0;
+        u32 m_height = 0;
+        u32 m_mip_levels = 1;
+        usize m_byte_size = 0;
 };
 
 } // namespace graphics::primitives::scene

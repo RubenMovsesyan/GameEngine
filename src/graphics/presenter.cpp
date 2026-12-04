@@ -1,6 +1,5 @@
 #include <graphics/presenter.hpp>
 
-#include <graphics/primitives/scene/texture.hpp>
 
 #include <Eigen/Dense>
 
@@ -22,13 +21,6 @@ Presenter::Presenter()
     sampler.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
     sampler.label = "present sampler";
     m_sampler = gpu::makeSampler(sampler);
-}
-
-void Presenter::beginFrame() {
-    // Textures decoded on worker threads are uploaded here, on the sokol thread, once per
-    // frame -- before any renderer that might sample a freshly-loaded texture runs. Any
-    // render path without a Presenter has to call this itself.
-    primitives::scene::Texture::drainUploads();
 }
 
 int Presenter::targetWidth() const {

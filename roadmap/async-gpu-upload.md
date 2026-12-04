@@ -1,6 +1,6 @@
 # GPU uploads off the frame thread
 
-*Draft, 2026-12-03. Not started.*
+*Draft, 2026-12-03. Step 0 (measurement) done; the rest not started.*
 
 Take uploads (and GPU frees) out of `AssetLibrary::update()`, so streaming a level costs the
 frame thread microseconds instead of its 2 ms upload budget.
@@ -9,8 +9,8 @@ frame thread microseconds instead of its 2 ms upload budget.
 
 sokol_gfx is single-threaded, so today every `sg_make_*` / `sg_destroy_*` for an asset runs in
 `update()` on the frame thread: `vkCreateImage`, `vkAllocateMemory`, a `memcpy` into the
-staging ring, recording the copy; and on eviction ~50 µs per `vkFreeMemory` at commit (why
-eviction is capped at 64 assets a frame). Decoding is already on workers. While streaming,
+staging ring, recording the copy; and on eviction a `vkDestroy*` + `vkFreeMemory` per object
+when sokol recycles the frame slot (why eviction is capped at 64 assets a frame). Decoding is already on workers. While streaming,
 `update()` runs at its budget (median ~2 ms, p99 ~2.4 ms in `asset_stress`, 1,000 models).
 
 ## What the hardware offers (this desktop: RTX 4080 SUPER, Vulkan 1.4)
@@ -56,36 +56,68 @@ past every frame that could use them                 the frame number they were 
   `HOST_IMAGE_TRANSFER` feature, or a large-BAR memory type is missing (non-ReBAR systems have
   256 MB of it; budget against that).
 
+## Step 0: where the time goes (measured 2026-12-03)
+
+Temporary timers around each Vulkan step in sokol (reverted afterwards), `asset_stress` with
+vsync off, two levels loaded and released, median of 3 interleaved runs. "Upload" is the
+library's own measured uploader time in `update()`.
+
+| | 1,000 models, 256² textures | 200 models, 1024² textures |
+|---|---|---|
+| uploads (GPU images / buffers) | 6,000 (2,020 / 4,007) | 1,200 (420 / 807) |
+| upload time in `update()` | 450 ms | 505 ms |
+| `vkAllocateMemory` | **338 ms (75%)**: 60 µs per image, 54 µs per buffer | 186 ms (37%): 250 µs per image, 100 µs per buffer |
+| `memcpy` into the staging ring | 59 ms (13%) | **284 ms (56%)** |
+| rest of sokol (create, bind, record, views) | 13 ms (3%) | 15 ms (3%) |
+| engine (uploader code, install) | 38 ms (9%) | 20 ms (4%) |
+| GPU frees (`vkDestroy*` + `vkFreeMemory`) | 309 ms, 13,926 objects, 22 µs each | 76 ms, 2,688 objects, 28 µs each |
+| fence wait at frame start | 9 ms | 9 ms |
+
+- **Two costs dominate, and they depend on the asset.** For many small assets it is memory
+  allocation: one `vkAllocateMemory` per image and per buffer. For big textures it is the
+  `memcpy` into staging. Creating the Vulkan objects and recording the copies costs almost
+  nothing.
+- **Frees cost as much as the uploads for small assets,** and they are not counted in
+  `update()`. They run at the start of a frame, when sokol recycles a frame slot, so they land
+  wherever that frame's first sokol call happens. That makes release frames expensive.
+- **No upload took sokol's blocking path.** Everything fit in the per-frame staging ring.
+- **What this means for the plan:** a sub-allocator alone would remove most of the
+  small-asset cost (allocation and frees), even on the frame thread. Moving work to the
+  workers is what removes the big-texture `memcpy`. Both need the engine to create the Vulkan
+  objects itself, so injection comes first and the allocator follows straight after.
+
 ## Steps
 
-0. **Measure first.** Split today's `update()` upload time into create + allocate, staging
-   `memcpy`, recording, and sokol bookkeeping (perf on `asset_stress`, both benchmarks), and
-   eviction's free cost. If allocation dominates, sub-allocation (roadmap item 5) is the
-   bigger lever and pairs naturally with this: once the engine creates the objects, it owns
-   the allocator.
-1. **Our sokol (`external/sokol`, branch `gameengine/vk-interop`), sokol_gfx.h:** `sg_image_desc.vk_image` + `sg_buffer_desc.vk_buffer` injection (the
-   Vulkan backend has `// FIXME: injected images`; GL/Metal/D3D11/WebGPU already inject). An
-   injected resource starts in its read access state (not `_SG_VK_ACCESS_NONE`, or the first
-   barrier transitions from UNDEFINED and discards the pixels) and is never put on sokol's
-   delete queue. Additive: ElectronCloud is unaffected. Could also be offered to upstream
-   `floooh/sokol`, so we'd stop carrying it ourselves.
+0. **Measure.** Done; see above.
+1. **Our sokol (`external/sokol`, branch `gameengine/vk-interop`), sokol_gfx.h:**
+   `sg_image_desc.vk_image` + `sg_buffer_desc.vk_buffer` injection (the Vulkan backend has
+   `// FIXME: injected images`; GL/Metal/D3D11/WebGPU already inject). An injected resource
+   starts in its read access state (not `_SG_VK_ACCESS_NONE`, or the first barrier transitions
+   from UNDEFINED and discards the pixels) and is never put on sokol's delete queue. Additive:
+   ElectronCloud is unaffected. Could also be offered to upstream `floooh/sokol`, so we'd stop
+   carrying it ourselves.
 2. **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
    drivers) when present; report it through `sg_vk_query_device_info` along with the BAR
    memory type.
-3. **`src/gpu/`:** a Vulkan `NativeUpload` (name TBD): create image with
-   `HOST_TRANSFER` usage, check `VkHostImageCopyDevicePerformanceQuery::optimalDeviceAccess`
-   per format (fallback if false), `vkTransitionImageLayoutEXT`, `vkCopyMemoryToImageEXT` per
-   mip, transition to `SHADER_READ_ONLY_OPTIMAL`; buffers from the BAR type. Plus the
-   retire list. Dedicated allocations to start.
-4. **`src/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
+3. **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/gpu/`
+   creates asset images and buffers itself, from a sub-allocator (VMA, as a new `external/`
+   submodule, or our own), and hands them to sokol by injection. Same thread as today, so
+   there is no new threading risk. The step-0 numbers suggest this alone removes most of the
+   small-asset upload cost and most of the free cost. Measure it before going on.
+4. **`src/gpu/` on the workers:** create images with `HOST_TRANSFER` usage, check
+   `VkHostImageCopyDevicePerformanceQuery::optimalDeviceAccess` per format (fallback if false),
+   `vkTransitionImageLayoutEXT`, `vkCopyMemoryToImageEXT` per mip, transition to
+   `SHADER_READ_ONLY_OPTIMAL`; buffers from the BAR memory type. Plus the retire list. VMA's
+   allocator is thread-safe.
+5. **`src/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
    switch Texture and StandardMesh over.
-5. **Verify:**
+6. **Verify:**
    - `./check gpu` with the validation layer's synchronization validation on.
    - `render_test` pixel-identical.
    - An `asset_stress` churn mode: evict and reload while drawing, to catch premature frees.
-   - `./check perf`. Targets: `update_p99` while streaming under 0.3 ms, load time no worse,
-     idle unchanged.
-6. **Metal (later):** sokol already injects `mtl_textures` / `mtl_buffers`. `MTLDevice` is
+   - `./check perf`. Targets: `update_p99` while streaming under 0.3 ms, release frames no
+     longer paying for frees, load time no worse, idle unchanged.
+7. **Metal (later):** sokol already injects `mtl_textures` / `mtl_buffers`. `MTLDevice` is
    thread-safe, and Apple Silicon textures in shared storage take `replaceRegion` from any
    thread; frees wait on the frame count the same way.
 
@@ -101,14 +133,17 @@ past every frame that could use them                 the frame number they were 
 - **Buffers:** BAR memory is write-combined. Write it sequentially and never read it back.
 - **Frees:** a free that comes too early is a use-after-free on the GPU. TSan can't run with
   the NVIDIA driver, so lean on sync validation and the churn stress.
-- **Still one allocation per resource** until sub-allocation lands. Linux NVIDIA has no
-  practical allocation-count limit, but Windows drivers cap it at 4,096.
+- **Sub-allocation changes how memory is freed.** A freed block goes back to the allocator
+  rather than the driver. The rule stays the same: no reuse until the GPU is past every frame
+  that used it. Windows drivers also cap the allocation count at 4,096, so sub-allocation is
+  required there anyway.
 
 ## Open decisions
 
 - Prepare on JobPool workers (recommended) vs. a dedicated upload thread.
 - Offer the injection change to upstream `floooh/sokol` too, or keep it only on our branch?
-- Bring in sub-allocation (VMA or our own) in this work, or after.
+- Sub-allocator: VMA (proven, thread-safe, one more submodule) or our own (simpler needs:
+  immutable resources freed whole). Step 3 needs one either way.
 
 ## Not doing yet
 

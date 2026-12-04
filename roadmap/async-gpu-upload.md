@@ -1,6 +1,6 @@
 # GPU uploads off the frame thread
 
-*2026-12-03: steps 0-5 done: textures and meshes are written into GPU memory by the decode workers; the frame thread only wraps them. Left: a churn stress (6), the upload budget default, Metal (7).*
+*2026-12-03: steps 0-6 done on Vulkan: the decode workers write textures and meshes into GPU memory, the frame thread only wraps them, and `./check gpu` churns assets under validation. **TODO: Metal (step 7)**, to be done on the MacBook.*
 
 Take uploads (and GPU frees) out of `AssetLibrary::update()`, so streaming a level costs the
 frame thread microseconds instead of its 2 ms upload budget.
@@ -137,8 +137,14 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
 - **Many small assets: the budget is now the dial.** A wrap costs ~10 µs (sokol ids plus
   library bookkeeping), and `update()` keeps wrapping until `upload_ms` (2 ms) runs out. With
   `upload_ms = 0.3`, worker uploads load the 1,000 models in 86 ms (`update()` median 0.17 ms);
-  the old path takes 334 ms at that budget. Open: lower the default when worker uploads are
-  on.
+  the old path takes 334 ms at that budget.
+- **Default budget: 0.5 ms with worker uploads, 2 ms without** (`LibraryConfig::upload_ms` unset;
+  `gpu::workerUploads()`). A sweep over 0.3 / 0.5 / 1 / 2 ms put the knee at 0.5. Measured
+  against 2 ms (5 interleaved runs), 1,000 small models: load 71 → 76 ms (same), loading-frame
+  median 3.10 → 1.53 ms, `update()` p99 2.29 → 1.01 ms. At 0.3 ms, load rose to ~92 ms.
+  Big-texture load times don't depend on the budget but are bimodal, ~160 or ~280 ms per
+  level (9/24 slow levels at 2 ms, 11/24 at 0.5 ms). That is worker-side noise that was
+  already there, so judge it over many runs.
 - **The present p99 regression is a workload mix, not a cost.** With the whole scene drawn at
   rest (a 200-frame hold, measured and removed), `present` is 0.77 ms median and ~1.1 ms p90 in
   both modes. Loading now takes fewer frames, so more of the sampled frames draw nearly every
@@ -176,11 +182,17 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
    - `./check gpu` with the validation layer's synchronization validation on.
    - `render_test` pixel-identical.
    - An `asset_stress` churn mode: evict and reload while drawing, to catch premature frees.
-     **Not done.** Frees take the same path as in step 3, and a prepared resource that is never
-     wrapped was never seen by the GPU. It is still worth having.
+     **Done:** `asset_stress --churn N`. Every frame it releases a random 1/16 of the models and
+     reloads each 1-8 frames later; `./check gpu` runs 300 frames of it in both threading modes
+     under the validation layer with sync checks and fails on any message. About 19,000
+     evictions and reloads per run come out clean. A planted early free (VMA memory released
+     at `sg_destroy_*` instead of through `sg_vk_defer_release`) fails it with
+     `VUID-vkDestroyBuffer-buffer-00922`.
    - `./check perf`. Targets: `update_p99` while streaming under 0.3 ms, release frames no
      longer paying for frees, load time no worse, idle unchanged.
-7. **Metal (later):** sokol already injects `mtl_textures` / `mtl_buffers`. `MTLDevice` is
+7. **TODO -- Metal, on the MacBook.** Until then the Metal build keeps every upload on the frame
+   thread (`gpu::prepare*` return empty, `upload_ms` stays 2 ms) and has no ResourceAllocator.
+   Plan: sokol already injects `mtl_textures` / `mtl_buffers`. `MTLDevice` is
    thread-safe, and Apple Silicon textures in shared storage take `replaceRegion` from any
    thread; frees wait on the frame count the same way.
 

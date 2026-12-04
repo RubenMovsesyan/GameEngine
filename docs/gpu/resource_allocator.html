@@ -158,7 +158,10 @@ gpu::ImageHandle image = gpu::tryMakeImage(std::move(pixels.prepared)); // sg_ma
 </table>
 <p>For many small assets the frame thread still spends its whole <code>upload_ms</code>, because it
   wraps (~10&nbsp;&micro;s an asset, mostly sokol ids and the library) for as long as the budget
-  allows. With a 0.3&nbsp;ms budget the same 1,000 models load in 86&nbsp;ms. The
+  allows. So <code>LibraryConfig::upload_ms</code>, when left unset, is 0.5&nbsp;ms while worker
+  uploads are on (2&nbsp;ms otherwise). Against 2&nbsp;ms, the 1,000 models load just as fast
+  (71 &rarr; 76&nbsp;ms, within noise), the median loading frame drops from 3.10 to 1.53&nbsp;ms,
+  and <code>update()</code> p99 from 2.29 to 1.01&nbsp;ms. The
   <code>present</code> p99 rose (1.0 &rarr; 1.9&nbsp;ms) only because loading now finishes in fewer
   frames, so more of them draw nearly the whole scene. With all 1,000 models drawn at rest,
   <code>present</code> is 0.77&nbsp;ms median either way, so BAR buffers and host-copied images
@@ -178,7 +181,13 @@ gpu::ImageHandle image = gpu::tryMakeImage(std::move(pixels.prepared)); // sg_ma
   <li><strong><code>GAMEENGINE_VMA=0</code></strong> turns it off: every resource gets
     sokol&rsquo;s own allocation again. For A/B measurements and as a way out if a driver
     misbehaves.</li>
-  <li><strong>Vulkan only.</strong> Not built on Metal, where sokol&rsquo;s path is unchanged.</li>
+  <li><strong>Vulkan only.</strong> Not built on Metal, where sokol&rsquo;s path is unchanged.
+    <strong>TODO:</strong> the Metal version (shared-storage textures written with
+    <code>replaceRegion</code> on the workers; <code>roadmap/async-gpu-upload.md</code>, step 7).</li>
+  <li><strong>Checked by <code>./check gpu</code></strong>: <code>asset_stress --churn</code> evicts
+    and reloads models while drawing, under the validation layer with synchronization checks,
+    and fails on any message. An early free shows up as
+    <code>VUID-vkDestroyBuffer-buffer-00922</code>.</li>
   <li><strong><code>GAMEENGINE_WORKER_UPLOADS=0</code></strong> keeps VMA but makes every upload on
     the frame thread again (the A/B above).</li>
   <li><strong>Needs our sokol branch</strong> (<code>gameengine/vk-interop</code>): opt-in host image copy

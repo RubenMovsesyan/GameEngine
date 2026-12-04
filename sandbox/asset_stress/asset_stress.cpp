@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -36,6 +37,7 @@
 //
 //   ./run asset_stress [--models N] [--texture N] [--levels N] [--upload-ms X] [--upload-mb N] [--csv]
 //                      [--evict-assets N] [--threading frame|own] [--request-thread] [--json path]
+//                      [--churn N]
 //
 // --json writes the run's timings (level load times, frame-time percentiles per phase, time in
 // AssetLibrary::update() and in present()) for ./check perf to compare against a baseline. Run
@@ -45,6 +47,12 @@
 // load() calls from a thread of its own instead of the frame thread, as a game's streaming
 // thread would; the frame loop keeps drawing meanwhile. The JSON also has the time spent making
 // each level's requests, and the process's CPU time for the whole run.
+//
+// --churn N adds N frames after the levels in which models are evicted and reloaded while
+// drawing: every frame a random 1/16 of them lose their scope (and are evicted, while frames
+// that drew them may still be on the GPU) and come back 1-8 frames later, into memory that may
+// just have been freed. Run it with GAMEENGINE_VK_VALIDATION=1 to catch a GPU resource freed or
+// reused too early. Its frames are left out of the timings.
 //
 // The asset files are generated into the temp directory. Exits by itself; non-zero on failure.
 
@@ -117,6 +125,17 @@ struct Stress {
         int drain_frames = 0;
         int settling = 0; // frames still counted as releasing
 
+        // --churn: one scope per model; a released one comes back at reload_at[i] (frame number).
+        u32 churn_frames = 0;
+        int churn_left = 0;
+        bool churning = false;   // churn frames running, or waiting for the last reloads
+        bool churn_done = false; // the churn's release is draining
+        std::vector<assets::Scope> churn_scopes;
+        std::vector<int> reload_at;
+        std::mt19937 rng{20261203};
+        u64 churn_evictions_start = 0;
+        u64 churn_releases = 0;
+
         explicit Stress(app::Context& app);
         ~Stress();
         void frame(app::Context& app);
@@ -127,6 +146,10 @@ struct Stress {
         void startLevel();
         void finishLevel();
         void drain(app::Context& app);
+        void finish(app::Context& app);
+        void startChurn();
+        void churn();
+        fs::path modelPath(u32 i) const { return dir / ("m" + std::to_string(i) + ".gltf"); }
         void check(bool ok, const char* what);
 };
 
@@ -142,6 +165,7 @@ Stress::Stress(app::Context& app) : assets(libraryConfig(app)) {
     cli.defineArg<u32>("evict-assets");
     cli.defineArg<bool>("csv");
     cli.defineArg<std::string>("json");
+    cli.defineArg<u32>("churn");
     cli.parse();
     models = cli.arg<u32>("models").value_or(models);
     texture = cli.arg<u32>("texture").value_or(texture);
@@ -149,8 +173,11 @@ Stress::Stress(app::Context& app) : assets(libraryConfig(app)) {
     csv = cli.arg<bool>("csv").value_or(false);
     request_thread = cli.arg<bool>("request-thread").value_or(false);
     json = cli.arg<std::string>("json").value_or("");
+    churn_frames = cli.arg<u32>("churn").value_or(0);
     assets::LibraryConfig config = assets.config();
-    config.upload_ms = cli.arg<f32>("upload-ms").value_or(config.upload_ms);
+    if (const auto ms = cli.arg<f32>("upload-ms")) {
+        config.upload_ms = *ms;
+    }
     config.evict_assets = cli.arg<u32>("evict-assets").value_or(config.evict_assets);
     if (const auto mb = cli.arg<u32>("upload-mb")) {
         config.upload_bytes = usize{*mb} << 20;
@@ -183,6 +210,7 @@ Stress::~Stress() {
         requester.join();
     }
     level.release();
+    churn_scopes.clear();
     assets.clear();
     std::error_code error;
     fs::remove_all(dir, error);
@@ -259,13 +287,87 @@ void Stress::drain(app::Context& app) {
     }
     check(assets.stats().resident_bytes == baseline_bytes, "memory did not return to the baseline");
     check(assets.state(handles[0]) == assets::AssetState::Unloaded, "released asset still loaded");
-    std::printf("level %u: released over %d frames\n", level_index, drain_frames);
+    if (churn_done) {
+        std::printf("churn: released over %d frames\n", drain_frames);
+    } else {
+        std::printf("level %u: released over %d frames\n", level_index, drain_frames);
+    }
     printGpuMemory();
     draining = false;
     drain_frames = 0;
     handles.clear();
 
-    if (++level_index == levels) {
+    if (churn_done) {
+        finish(app);
+    } else if (++level_index == levels) {
+        if (churn_frames > 0) {
+            startChurn();
+        } else {
+            finish(app);
+        }
+    } else {
+        idle_frames = 0;
+    }
+}
+
+void Stress::startChurn() {
+    churning = true;
+    churn_left = static_cast<int>(churn_frames);
+    churn_evictions_start = assets.stats().evictions;
+    churn_scopes.resize(models);
+    reload_at.assign(models, -1);
+    for (u32 i = 0; i < models; i++) {
+        churn_scopes[i] = assets.createScope();
+        handles.push_back(churn_scopes[i].load<scene::Model>(modelPath(i)));
+    }
+    std::printf("churn: %u models, %u frames\n", models, churn_frames);
+}
+
+// Once per frame, before drawing, while churning.
+void Stress::churn() {
+    for (u32 i = 0; i < models; i++) {
+        if (reload_at[i] >= 0 && (reload_at[i] <= frame_number || churn_left == 0)) {
+            churn_scopes[i] = assets.createScope();
+            handles[i] = churn_scopes[i].load<scene::Model>(modelPath(i));
+            reload_at[i] = -1;
+        }
+    }
+    if (churn_left > 0) {
+        churn_left--;
+        std::uniform_int_distribution<u32> pick(0, models - 1);
+        std::uniform_int_distribution<int> delay(1, 8);
+        for (u32 n = 0; n < std::max(models / 16, 1u); n++) {
+            const u32 i = pick(rng);
+            if (reload_at[i] < 0) {
+                churn_scopes[i].release(); // memory_budget is 0: evicted within a frame or two
+                reload_at[i] = frame_number + delay(rng);
+                churn_releases++;
+            }
+        }
+        return;
+    }
+    // Done churning: wait for the last reloads, check them, then release everything.
+    usize failed = 0;
+    for (const assets::Scope& scope : churn_scopes) {
+        const assets::Scope::Progress progress = scope.progress();
+        if (!progress.complete()) {
+            return;
+        }
+        failed += progress.failed;
+    }
+    const u64 evictions = assets.stats().evictions - churn_evictions_start;
+    std::printf("churn: %llu releases, %llu assets evicted and reloaded, %zu failed\n", static_cast<unsigned long long>(churn_releases),
+                static_cast<unsigned long long>(evictions), failed);
+    check(failed == 0, "assets failed to load while churning");
+    check(evictions > 0, "churn evicted nothing");
+    churn_scopes.clear();
+    churning = false;
+    churn_done = true;
+    draining = true;
+}
+
+void Stress::finish(app::Context& app) {
+    {
         struct Summary {
                 f64 median = 0, p99 = 0, max = 0;
         };
@@ -304,8 +406,6 @@ void Stress::drain(app::Context& app) {
         }
         std::fflush(stdout);
         app.quit();
-    } else {
-        idle_frames = 0;
     }
 }
 
@@ -323,7 +423,7 @@ void Stress::frame(app::Context& app) {
     assets.update();
     const f64 update_time = msSince(update_start);
     const bool busy = loading || settling > 0;
-    if (frame_number > kWarmup) {
+    if (frame_number > kWarmup && !churning && !churn_done) {
         if (busy) {
             update_ms.push_back(update_time);
         }
@@ -340,6 +440,8 @@ void Stress::frame(app::Context& app) {
     settling = draining ? 10 : std::max(settling - 1, 0); // sokol frees a few frames later
     if (draining) {
         drain(app);
+    } else if (churning) {
+        churn();
     } else if (loading && !requesting && level.progress().complete()) {
         finishLevel();
     } else if (!loading && level_index < levels && frame_number > kWarmup && ++idle_frames > 30) {
@@ -357,7 +459,7 @@ void Stress::frame(app::Context& app) {
     }
     const Clock::time_point present_start = Clock::now();
     presenter->present(*renderer);
-    if (frame_number > kWarmup && busy) {
+    if (frame_number > kWarmup && busy && !churning && !churn_done) {
         present_ms.push_back(msSince(present_start));
     }
 }

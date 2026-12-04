@@ -400,6 +400,10 @@ ImageHandle ResourceAllocator::wrap(PreparedImage&& prepared) {
     return own<ImageHandle, sg_image, sg_destroy_image>(id, memory);
 }
 
+bool ResourceAllocator::prepares() const {
+    return m_vma != nullptr && m_native->prepare;
+}
+
 void ResourceAllocator::discard(void* memory) {
     release(memory);
 }

@@ -1,5 +1,7 @@
 #include <assets/asset_library.hpp>
 
+#include <gpu/handle.hpp>
+
 #include <cxxabi.h>
 
 #include <chrono>
@@ -637,12 +639,13 @@ void AssetLibrary::runUploads(Lock& lock, bool unlimited) {
         return m_slots[a.slot.index].priority > m_slots[b.slot.index].priority;
     });
 
+    const f32 budget_ms = m_config.upload_ms.value_or(gpu::workerUploads() ? 0.5f : 2.0f);
     const f64 start = secondsNow();
     const auto elapsedMs = [&] { return static_cast<f32>((secondsNow() - start) * 1000.0); };
     while (!m_uploads.empty()) {
         if (!unlimited && m_stats.uploads_last_update > 0) {
             const bool over_bytes = m_stats.uploaded_bytes_last_update + m_uploads.front().cpu.bytes > m_config.upload_bytes;
-            if (over_bytes || elapsedMs() >= m_config.upload_ms) {
+            if (over_bytes || elapsedMs() >= budget_ms) {
                 break;
             }
         }

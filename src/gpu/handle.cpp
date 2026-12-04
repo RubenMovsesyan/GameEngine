@@ -100,6 +100,15 @@ ImageHandle tryMakeImage([[maybe_unused]] PreparedImage&& prepared) {
     return nullptr;
 }
 
+bool workerUploads() {
+#if !defined(GAMEENGINE_METAL)
+    const ResourceAllocator* allocator = ResourceAllocator::active();
+    return allocator != nullptr && allocator->prepares();
+#else
+    return false;
+#endif
+}
+
 namespace detail {
 void discardPrepared([[maybe_unused]] void* memory) {
 #if !defined(GAMEENGINE_METAL)

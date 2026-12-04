@@ -59,6 +59,7 @@ class ResourceAllocator {
         // Frame thread.
         BufferHandle wrap(PreparedBuffer&& prepared);
         ImageHandle wrap(PreparedImage&& prepared);
+        bool prepares() const; // prepare*() is allowed (VMA up, GAMEENGINE_WORKER_UPLOADS on)
         // Any thread: frees prepared memory sokol never saw.
         static void discard(void* memory);
 

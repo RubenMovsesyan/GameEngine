@@ -66,14 +66,17 @@ enum class Threading : u8 {
 struct LibraryConfig {
         Threading threading = Threading::FrameThread;
         u32 worker_threads = 0; // 0 = pick from the core count
-        // Per-update() upload allowance. At least one upload always runs.
-        f32 upload_ms = 2.0f;
+        // Per-update() upload allowance. At least one upload always runs. Unset: 0.5 ms while the
+        // decode workers write GPU memory themselves (gpu::workerUploads(): update() then only
+        // wraps it, ~10 us an asset), 2 ms when update() does the copies.
+        std::optional<f32> upload_ms;
         usize upload_bytes = usize{32} << 20;
         // Unreferenced assets stay cached until resident bytes exceed this; 0 = evict at once.
         usize memory_budget = usize{512} << 20;
         // Per-update() eviction allowance: freeing a whole level in one frame is a visible hitch.
-        // Both limits apply. The count matters most: on Vulkan each GPU buffer or image is its
-        // own allocation, freed at sokol's commit for ~50 us each (NVIDIA), whatever its size.
+        // Both limits apply. The count matters most: every GPU buffer and image is destroyed at
+        // sokol's commit whatever its size (~22 us each with GAMEENGINE_VMA=0, NVIDIA; far less
+        // with VMA, where most frees return memory to a block).
         usize evict_bytes = usize{64} << 20;
         u32 evict_assets = 64;
         // Workers pause while this much decoded data is waiting to upload.

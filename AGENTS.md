@@ -122,7 +122,8 @@ validation layer; off by default because it made frames and uploads several time
 `GAMEENGINE_VSYNC=0/1` (off for timing anything, or frames measure the display's refresh),
 `GAMEENGINE_VMA=0/1` (on by default; off gives every buffer/image sokol's own allocation again,
 for A/B timing or a misbehaving driver), `GAMEENGINE_WORKER_UPLOADS=0/1` (on by default; off
-keeps VMA but uploads everything on the frame thread again).
+keeps VMA but uploads everything on the frame thread again, and the default `upload_ms` goes
+back from 0.5 to 2 ms). **TODO: Metal** has no worker uploads yet (`roadmap/async-gpu-upload.md` step 7).
 
 `./build` rebuilds itself when `build.cpp` or `buildcpp/build.hpp` changes, and writes
 `compile_commands.json`. Artifacts land in `.build/`.
@@ -137,7 +138,8 @@ globbing.
 
 ```sh
 ./check               # build + ASan + TSan builds, asset_test in all three (no window, seconds)
-./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan (~60 s)
+./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
+                      #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
 ./check perf --save   # before a change: keep this build as the perf reference (.perf/)
 ./check perf          # after: reference and current alternate run by run; better/same/worse
 ```

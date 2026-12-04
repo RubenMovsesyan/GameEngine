@@ -74,6 +74,10 @@ using PreparedImage = Prepared<sg_image_desc>;
 PreparedBuffer prepareBuffer(const sg_buffer_desc&);
 PreparedImage prepareImage(const sg_image_desc&);
 
+// Whether prepare*() can succeed at all here (Vulkan, VMA and GAMEENGINE_WORKER_UPLOADS on).
+// Any thread.
+bool workerUploads();
+
 // Frame thread. Wraps the prepared memory in a sokol resource; null (and logged) on failure.
 BufferHandle tryMakeBuffer(PreparedBuffer&&);
 ImageHandle tryMakeImage(PreparedImage&&);

@@ -166,17 +166,17 @@ One binary, `GAMEENGINE_VMA=0` vs `=1` alternating, 5 runs each, `tools/perf_com
 2. **Done (with step 4).** **Our sokol, sokol_app.h:** enable `hostImageCopy` (Vulkan 1.4 feature, or the EXT on 1.3
    drivers) when present; report it through `sg_vk_query_device_info` along with the BAR
    memory type.
-3. **Done: `gpu::ResourceAllocator` (docs/gpu/resource_allocator.html).** **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/gpu/`
+3. **Done: `gpu::ResourceAllocator` (src/engine/docs/gpu/resource_allocator.html).** **Engine-owned resources with a sub-allocator, still on the frame thread.** `src/engine/gpu/`
    creates asset images and buffers itself, from a sub-allocator (VMA, as a new `external/`
    submodule, or our own), and hands them to sokol by injection. Same thread as today, so
    there is no new threading risk. The step-0 numbers suggest this alone removes most of the
    small-asset upload cost and most of the free cost. Measure it before going on.
-4. **Done (`gpu::prepareImage` / `prepareBuffer`).** **`src/gpu/` on the workers:** create images with `HOST_TRANSFER` usage, check
+4. **Done (`gpu::prepareImage` / `prepareBuffer`).** **`src/engine/gpu/` on the workers:** create images with `HOST_TRANSFER` usage, check
    `VkHostImageCopyDevicePerformanceQuery::optimalDeviceAccess` per format (fallback if false),
    `vkTransitionImageLayoutEXT`, `vkCopyMemoryToImageEXT` per mip, transition to
    `SHADER_READ_ONLY_OPTIMAL`; buffers from the BAR memory type. Plus the retire list. VMA's
    allocator is thread-safe.
-5. **Done, more simply (see above).** **`src/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
+5. **Done, more simply (see above).** **`src/engine/assets/`:** the prepare + wrap uploader kind, the wrap cap, the retire hand-off;
    switch Texture and StandardMesh over.
 6. **Verify:**
    - `./check gpu` with the validation layer's synchronization validation on.

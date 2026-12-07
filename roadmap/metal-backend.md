@@ -10,7 +10,7 @@ Run macOS builds on sokol's Metal backend instead of Vulkan-only.
 
 ## Status
 
-**Step 1 landed (rendering):** `build_recipe.hpp` switches on `__APPLE__`, `src/gpu/sokol_metal.mm`
+**Step 1 landed (rendering):** `src/engine/build_recipe.hpp` switches on `__APPLE__`, `src/engine/gpu/sokol_metal.mm`
 compiles sokol as Objective-C++ with `SOKOL_METAL`. `model_test` (deferred: G-buffer,
 cascaded shadows, sky, tonemap, FXAA, ImGui) and `point_test` render correctly on an M-series
 Mac with Metal API + shader validation clean; the Y-flip / depth conventions the renderer
@@ -25,7 +25,7 @@ ElectronCloud, writing its output image directly; (5) `galaxy_sim`'s `nbody`.
 ## Touch points
 - `build.cpp`: platform detection; Metal needs `-fobjc-arc`, `-framework Metal
   QuartzCore Cocoa`, a `.metal`/`metallib` shader step (sokol-shdc target `metal_macos`).
-- `src/gpu/sokol.cpp`: backend select is hardcoded `SOKOL_VULKAN` + `VK_USE_PLATFORM_XLIB_KHR`.
+- `src/engine/gpu/sokol.cpp`: backend select is hardcoded `SOKOL_VULKAN` + `VK_USE_PLATFORM_XLIB_KHR`.
   Make it `SOKOL_METAL` on Darwin; sokol_app picks Cocoa windowing automatically.
 - Shaders: `engine.glsl` already goes through sokol-shdc — add the Metal output target,
   no source changes expected.

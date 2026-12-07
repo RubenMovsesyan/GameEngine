@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>graphics::primitives::scene::Camera — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · NVRHI · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/instance.html">Instance</a>
+  <a href="../gpu/device.html">Device</a>
+  <a href="../gpu/swapchain.html">Swapchain</a>
+
+  <h4>graphics</h4>
+  <a class="here" href="camera.html">Camera</a>
+  <a href="frustum.html">Frustum</a>
+  <a href="light.html">Light</a>
+  <a href="light_manager.html">LightManager</a>
+  <a href="material.html">Material</a>
+  <a href="mesh.html">Mesh</a>
+  <a href="clear_renderer.html">ClearRenderer</a>
+  <a href="point_renderer.html">PointRenderer</a>
+  <a href="post_process_chain.html">PostProcessChain</a>
+  <a href="renderer.html">Renderer</a>
+  <a href="skybox.html">Skybox</a>
+  <a href="surface.html">Surface</a>
+  <a href="texture.html">Texture</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/window.html">Window</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>graphics::primitives::scene::Camera</code></h1>
+<p class="lede">View + projection matrices, Vulkan-convention, hand-derived (no glm/GLU dependency).</p>
+
+<h2>Role</h2>
+<p>
+  A camera with an explicit position and a direction it points in, a fixed world-up of
+  <code>(0,1,0)</code>, and a perspective projection built directly from
+  FOV/aspect/near/far. No scene-graph attachment, no controller logic —
+  <code>mutablePosition()</code>/<code>mutableDirection()</code> exist so calling code
+  (e.g. WASD movement + mouse-look in a test harness) can drive it directly. Every
+  matrix (view, view-projection, and their inverses) is cached and only rebuilt when
+  something actually marks the camera dirty.
+</p>
+
+<h2>Depends on / depended on by</h2>
+<p>
+  Depends on Eigen and <a href="frustum.html"><code>Frustum</code></a>.
+  <code>graphics::Renderer::renderMesh()</code> reads
+  <code>viewProjectionMatrix()</code>/<code>inverseViewProjectionMatrix()</code>/<code>position()</code>
+  every call; <a href="../scene/model.html"><code>scene::Model::render()</code></a> reads
+  <code>frustum()</code> to cull parts before submitting them, and
+  <code>scene::Scene::render()</code> forwards a <code>const Camera&amp;</code> through.
+</p>
+
+<h2>Public API</h2>
+<pre><code>class Camera {
+    Camera(f32 fov_y_radians, f32 aspect_ratio, f32 near_plane, f32 far_plane,
+           const Eigen::Vector3f& position, const Eigen::Vector3f& direction, const Eigen::Vector3f& up);
+
+    const Eigen::Matrix4f& transformationMatrix() const;       // world -> camera space
+    const Eigen::Matrix4f& viewProjectionMatrix() const;        // projection * transformationMatrix()
+    const Eigen::Matrix4f& inverseViewProjectionMatrix() const; // for reconstructing world position from depth
+    const Frustum& frustum() const;                             // world-space view frustum, cached with the matrices
+    const Eigen::Vector3f& position() const;
+    const Eigen::Vector3f& direction() const;
+
+    Eigen::Vector3f* mutablePosition();   // for driving it in place; unconditionally marks dirty
+    Eigen::Vector3f* mutableDirection();  // same
+};</code></pre>
+
+<h2>Direction, not a look-at target</h2>
+<p>
+  Earlier this stored a <code>target</code> point and derived <code>forward = target -
+  position</code> every rebuild — which meant moving the camera changed where it looked
+  unless the caller also re-issued a matching <code>setLookAt()</code> every frame, just
+  to hold direction steady. Storing <code>direction</code> directly instead means
+  position and orientation are fully independent: WASD movement never touches direction,
+  mouse-look never touches position, and neither needs to know about the other. There's
+  no <code>setLookAt()</code> anymore — orient the camera by writing through
+  <code>mutableDirection()</code> directly (e.g. from yaw/pitch, see <a
+  href="../app/input_state.html">InputState</a>'s mouse delta).
+</p>
+
+<h2>Caching</h2>
+<p>
+  <code>m_projection</code>/<code>m_inverse_projection</code> are built once, in the
+  constructor — nothing in this class can change fov/aspect/near/far after construction,
+  so there's nothing to invalidate them. <code>m_view</code>/<code>m_view_inverse</code>/
+  <code>m_view_projection</code>/<code>m_inverse_view_projection</code> rebuild lazily,
+  on the next accessor call after <code>mutablePosition()</code> or
+  <code>mutableDirection()</code> was called — both mark a <code>m_dirty</code> flag
+  unconditionally on every call, even if the caller doesn't end up writing a different
+  value through the returned pointer, since the class has no way to know afterward
+  whether anything actually changed. A frame that never touches either pointer costs
+  nothing beyond the flag check.
+</p>
+<p>
+  The rebuilt inverse view-projection is <strong>not</strong> a generic 4x4 matrix
+  inverse — both factors it's built from have cheap closed forms:
+</p>
+<ul>
+  <li><code>m_view</code> is a rigid transform (rotation + translation, no scale). Its
+    inverse is just the rotation block transposed (free — the same
+    <code>right</code>/<code>up</code>/<code>forward</code> vectors are already on hand)
+    with the <em>original, pre-transform</em> camera position restored as the
+    translation column.</li>
+  <li><code>m_projection</code> is sparse (5 nonzero entries); its inverse has a 5-entry
+    closed form too, computed once in the constructor alongside the forward matrix.</li>
+  <li><code>inverse_view_projection = view_inverse * inverse_projection</code> — one 4x4
+    multiply of two already-cheap matrices, not an inverse of their product.</li>
+</ul>
+<p>
+  <code>m_frustum</code> is rebuilt in the same lazy step (<code>rebuildIfDirty()</code>),
+  right after <code>m_view_projection</code>, via
+  <a href="frustum.html"><code>Frustum::fromViewProjection()</code></a> — so
+  <code>frustum()</code> is always consistent with the current matrices and costs nothing
+  on a frame that didn't move the camera.
+</p>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li>
+    <strong>Projection has no Y-flip</strong> (<code>m_projection(1,1) = f</code>, not
+    <code>-f</code>). Vulkan clip space is Y-down by default, and the textbook advice for
+    porting an OpenGL-style projection to Vulkan is to negate that term — but this
+    pipeline's view matrix already produces the correct on-screen orientation without
+    one. Adding the textbook flip mirrors the image (confirmed empirically: it also
+    inverted every mesh's apparent winding, i.e. rendered everything inside out). If
+    you ever "fix" an upside-down render by flipping this sign back, you must also flip
+    <code>graphics::Renderer</code>'s gbuffer <code>RasterState.frontCounterClockwise</code>
+    to match, or culling breaks instead. The two settings are a matched pair, not
+    independent — a Y-flip mirrors the transform, which necessarily inverts screen-space
+    winding parity too.
+  </li>
+  <li>Depth range is Vulkan's <code>[0,1]</code>, not OpenGL's <code>[-1,1]</code> — the row-2 near/far terms are derived for that directly, not adapted from a GL formula.</li>
+  <li><code>transformationMatrix()</code> is a standard right-handed look-at (<code>right = forward × up</code>, <code>up' = right × forward</code>), camera looking down -Z in view space — matches glTF's own camera convention, which matters since <code>assets::loaders::loadGltf</code> loads content authored under that convention.</li>
+</ul>
+
+<footer>Source: <code>src/engine/graphics/primitives/scene/camera.hpp</code>, <code>src/engine/graphics/primitives/scene/camera.cpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

@@ -13,7 +13,7 @@
 #                        vsync off, the two alternating run by run; non-zero if anything got worse
 #
 # Options for perf: --runs N (default 5; each metric is the median over runs).
-# Exits non-zero on the first failure. See docs/index.html ("Checking a change").
+# Exits non-zero on the first failure. See src/engine/docs/index.html ("Checking a change").
 set -e
 cd "$(dirname "$0")"
 
@@ -22,9 +22,9 @@ MODE=${1:-quick}
 
 [ -x ./build ] || clang++ -std=c++23 build.cpp -o build
 JOBS=$(getconf _NPROCESSORS_ONLN)
-BIN=.build/bin/sandbox
-ASAN_BIN=.build-asan/bin/sandbox
-TSAN_BIN=.build-tsan/bin/sandbox
+BIN=.build/bin/engine
+ASAN_BIN=.build-asan/bin/engine
+TSAN_BIN=.build-tsan/bin/engine
 
 step() { printf '\n== %s\n' "$*"; }
 # Runs a sandbox; prints only its own output (sokol's log lines start with '['), and stops the

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>app::Application&lt;S&gt; — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · NVRHI · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/instance.html">Instance</a>
+  <a href="../gpu/device.html">Device</a>
+  <a href="../gpu/swapchain.html">Swapchain</a>
+
+  <h4>graphics</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/post_process_chain.html">PostProcessChain</a>
+  <a href="../graphics/renderer.html">Renderer</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/surface.html">Surface</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+
+  <h4>app</h4>
+  <a class="here" href="application.html">Application</a>
+  <a href="cli_parser.html">CliParser</a>
+  <a href="input_state.html">InputState</a>
+  <a href="window.html">Window</a>
+  <a href="worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>app::Application&lt;S&gt;</code> and <code>app::Context</code></h1>
+<p class="lede">Owns the window, the sokol_gfx context, the frame loop, and the app&rsquo;s State <code>S</code> &mdash; for exactly as long as the GPU is up.</p>
+
+<h2>Role</h2>
+<p>
+  An app is a <strong>State</strong> type: whatever the app needs between frames
+  (renderers, the presenter, a camera, settings). <code>Application&lt;S&gt;</code> builds it
+  once the GPU is up, calls <code>S::frame</code> every frame, and destroys it before the GPU
+  goes down. The State&rsquo;s constructor is the app&rsquo;s init and its destructor is the
+  app&rsquo;s cleanup, so members that hold GPU handles are plain members.
+</p>
+<pre><code>run(): window opens &rarr; sg_setup() &rarr; S(context) &rarr; workers start
+       &rarr; every frame: context.frameHooks().run() &rarr; S::frame(context)
+       &rarr; workers stop + join &rarr; ~S() &rarr; sg_shutdown() &rarr; run() returns</code></pre>
+
+<h2>Frame hooks</h2>
+<p><code>context.frameHooks()</code> (a <a href="../utils/frame_hooks.html"><code>utils::FrameHooks</code></a>)
+  runs per-frame engine work at the start of every frame, before <code>S::frame</code>. A system
+  registers itself and holds the handle, so it unregisters when destroyed. The asset library
+  is the built-in user:</p>
+<pre><code>struct Game {
+    assets::AssetLibrary assets;
+    explicit Game(app::Context&amp; context) : assets(context.frameHooks()) {} // update() now runs by itself
+    void frame(app::Context&amp; context);                                     // assets are current here
+};</code></pre>
+
+<h2>The <code>AppState</code> concept</h2>
+<pre><code>template &lt;typename S&gt;
+concept AppState = std::constructible_from&lt;S, Context&amp;&gt; &amp;&amp; !std::convertible_to&lt;Context&amp;, S&gt; &amp;&amp;
+                   requires(S&amp; state, Context&amp; context) {
+                       { state.frame(context) } -&gt; std::same_as&lt;void&gt;;
+                   };</code></pre>
+<ul>
+  <li><code>explicit S(Context&amp;)</code> &mdash; the constructor must be explicit; the
+    <code>!convertible_to</code> clause rejects an implicit one.</li>
+  <li><code>void frame(Context&amp;)</code> &mdash; runs on the render thread, once per frame.</li>
+  <li><code>~S()</code> &mdash; not in the concept, but it is the cleanup: by then every
+    worker has been joined and sokol is still up.</li>
+</ul>
+
+<h2>Example</h2>
+<pre><code>struct ElectronCloud {
+    graphics::renderers::ClearRenderer renderer{kYellow};
+    graphics::Presenter presenter;
+
+    explicit ElectronCloud(app::Context&amp;) {}
+    void frame(app::Context&amp;) { presenter.present(renderer); }
+};
+
+int main(int argc, char** argv) {
+    app::Application&lt;ElectronCloud&gt; app{{.title = "ElectronCloud"}, argc, argv};
+    app.run();
+}</code></pre>
+<p>
+  Settings from the command line are read by the State itself, in its constructor:
+</p>
+<pre><code>Sandbox::Sandbox(app::Context&amp; app) {
+    app::CliParser cli{app.argc(), app.argv()};
+    cli.defineArg&lt;u32&gt;("count");
+    cli.parse();
+    ...
+}</code></pre>
+
+<h2>Why <code>Context</code> is a separate, non-template base</h2>
+<p>
+  The State can&rsquo;t take <code>Application&lt;S&gt;&amp;</code>: the concept constraining
+  <code>S</code> would have to name <code>Application&lt;S&gt;</code>, which is itself
+  constrained by the concept. So everything that isn&rsquo;t State-specific lives in
+  <code>app::Context</code>, and the State, workers and helper functions (a fly camera, a
+  worker&rsquo;s loop) take <code>Context&amp;</code>. None of them need to be templates.
+  <code>Application&lt;S&gt;</code> adds only the <code>std::optional&lt;S&gt;</code> and
+  <code>run()</code>; its constructor is the only way to build a <code>Context</code>.
+</p>
+
+<h2>Public API</h2>
+<pre><code>template &lt;AppState S&gt;
+class Application : public Context {
+    explicit Application(Config config, int argc = 0, char** argv = nullptr);
+    void run();   // blocks until the window closes
+};
+
+class Context {
+    struct Config {
+        int width = 1280;
+        int height = 720;
+        const char* title = "GameEngine";
+        bool resizable = true;   // false: fixed at width x height (X11)
+        GpuLimits gpu = {};      // sokol resource pools, plus upload_staging_mb
+        bool vsync = true;       // GAMEENGINE_VSYNC=0/1 overrides
+        bool vulkan_validation;  // on only in GAMEENGINE_DEBUG builds; GAMEENGINE_VK_VALIDATION=0/1 overrides
+    };
+
+    void quit();                       // the current frame still finishes
+    InputState&amp; input();
+    DebugUI&amp; debugUI();                // valid from the State's constructor on
+    int argc() const;  char** argv() const;
+    int width() const; int height() const;   // framebuffer pixels
+    bool isCursorCaptured() const;
+    void setCursorCaptured(bool);
+    void toggleCursorCapture();
+
+    template &lt;typename F, typename... Args&gt;
+    void addWorker(F&amp;&amp; work, Args&amp;&amp;... args);   // work: void(Context&amp;, UserData&amp;)
+    bool workerShouldStop() const;
+};</code></pre>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li><strong>One render thread.</strong> sokol_app owns the loop; the State&rsquo;s
+    constructor, <code>frame()</code> and destructor all run on the thread that called
+    <code>run()</code>. A <a href="worker.html">Worker</a> must never call <code>sg_*</code>.</li>
+  <li>Register workers from the State&rsquo;s constructor. They start once it returns; on
+    shutdown <code>workerShouldStop()</code> goes true and they are joined before
+    <code>~S()</code>, so a worker&rsquo;s CUDA teardown finishes while Vulkan is still up.</li>
+  <li><code>addWorker</code> infers <code>UserData</code> from the work callable&rsquo;s second
+    parameter (<code>detail::WorkerCallableTraits</code>); <code>args...</code> construct it.</li>
+  <li>The State lives inside the Application, so its address is stable for the whole run
+    &mdash; handing <code>this</code> to a worker is safe.</li>
+  <li>The window opens before the State is built, so a fatal command-line error (a missing
+    <code>--model</code>) shows up after the window appears.</li>
+  <li><strong>Fixed-size windows.</strong> sokol_app has no &ldquo;not resizable&rdquo;
+    option, so with <code>Config::resizable = false</code> the Context sets the X11 window&rsquo;s
+    minimum and maximum size both to <code>width</code>&times;<code>height</code>
+    (<code>XSetWMNormalHints</code>, keeping sokol&rsquo;s own hints) and resizes it back to
+    that size, at the start of init. These are hints the window manager may ignore. On
+    Hyprland (XWayland) the window floats at exactly that size instead of being tiled, but
+    an explicit X11 resize request (<code>XResizeWindow</code> from another client) still
+    resizes it. Other platforms ignore the flag.</li>
+  <li><code>Config::gpu</code> sizes sokol&rsquo;s fixed resource pools. sokol&rsquo;s own defaults
+    (128 buffers, 128 images) run out at about 63 meshes; ours allow 8,192 meshes and 8,192
+    textures. Exhausting one fails the asset, not the program. <code>upload_staging_mb</code>
+    (64) is the per-frame staging buffer new buffers and textures upload through without
+    waiting for the GPU (see <a href="../assets/asset_library.html">AssetLibrary</a>).</li>
+  <li><strong>Vulkan validation layer.</strong> Off by default: it made every frame and upload
+    several times slower (1,000 models took 12&ndash;15&nbsp;s to load instead of 2&nbsp;s, and
+    recording a frame 12&nbsp;ms instead of 0.4&nbsp;ms). It is on by default in
+    <code>GAMEENGINE_DEBUG=1</code> (-O0) builds; <code>GAMEENGINE_VK_VALIDATION=1</code> turns it
+    on in any build, <code>=0</code> off. Asserts and sokol&rsquo;s own checks stay on either
+    way. If the layer isn&rsquo;t installed, sokol logs a warning and carries on. Upstream sokol
+    always loads it in builds with asserts; the switch is a fork change
+    (<code>sapp_desc.vulkan_validation</code>).</li>
+  <li><strong><code>vsync = false</code></strong> presents immediately. For benchmarks: with vsync on,
+    every frame takes the display&rsquo;s refresh interval, so nothing shorter can be
+    measured. <code>GAMEENGINE_VSYNC=0</code> does the same without a rebuild.</li>
+  <li>Input events are translated into <a href="input_state.html">InputState</a> before
+    <code>frame()</code>; ImGui-consumed events never reach it. The State has no raw-event
+    hook yet.</li>
+</ul>
+
+<footer>Source: <code>src/engine/app/application.hpp</code>, <code>src/engine/app/context.hpp</code>, <code>src/engine/app/context.cpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

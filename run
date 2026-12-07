@@ -8,11 +8,15 @@ fi
 [ -x ./build ] || clang++ -std=c++23 build.cpp -o build
 ./build -j $(getconf _NPROCESSORS_ONLN)
 
-# Optional first arg picks the sandbox (a dir under sandbox/); default is model_test.
-# Anything starting with '-' is a flag for the default sandbox, not a name.
-SANDBOX=model_test
+# Optional first arg picks what to launch: an app under src/apps/ (./run cooker) or an engine
+# sandbox under src/engine/sandbox/ (./run point_test); default is model_test. Anything
+# starting with '-' is a flag for the default sandbox, not a name.
+NAME=model_test
 case "$1" in
 	-* | "") ;;
-	*) SANDBOX=$1; shift ;;
+	*) NAME=$1; shift ;;
 esac
-exec ".build/bin/sandbox/$SANDBOX" "$@"
+if [ -x ".build/bin/apps/$NAME" ]; then
+	exec ".build/bin/apps/$NAME" "$@"
+fi
+exec ".build/bin/engine/$NAME" "$@"

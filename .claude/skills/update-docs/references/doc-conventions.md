@@ -5,10 +5,12 @@ Detailed conventions for the `update-docs` skill. Load this before touching any 
 ## Directory shape
 
 ```
-docs/
-  index.html          landing page: architecture overview, module map, links to every page
+docs/                   repository hub (not a node's docs)
+  index.html          links every node's docs
   style.css            shared stylesheet — reuse it, don't recreate. Add rules if a
                         page genuinely needs something new; don't fork the file.
+src/engine/docs/        the engine node's docs (an app's are src/apps/<name>/docs/)
+  index.html          landing page: architecture overview, module map, links to every page
   gpu/<name>.html
   graphics/<name>.html
   scene/<name>.html
@@ -38,16 +40,19 @@ class (e.g. `scene::loadGltf`) still gets its own page, named after the function
 ## Nav block (copy into every page, including new ones)
 
 Every page gets the identical nav, with `class="here"` moved to the current page's own
-link. Relative paths: pages one level deep under `docs/` (e.g. `docs/graphics/x.html`)
-use `../` to reach `index.html`/`style.css` and other modules; `index.html` itself uses
-no prefix. When you add a new page, add its link to this block **in every existing
+link. Relative paths: pages one level deep under `src/engine/docs/` (e.g.
+`graphics/x.html`) use `../` to reach `index.html` and other modules, and
+`../../../../docs/style.css` / `../../../../docs/index.html` for the shared stylesheet and
+the hub ("&larr; All docs" link, right after the tag); the node's `index.html` uses no
+prefix for its own pages and `../../../docs/` for the hub. When you add a new page, add its link to this block **in every existing
 page**, not just the new one — grep for `<h4>graphics</h4>` (or the relevant module) to
 find every copy that needs the new `<a>` line.
 
 ```html
 <nav>
   <a class="brand" href="../index.html">Game<span>Engine</span></a>
-  <span class="tag">C++23 · Vulkan · NVRHI · Linux</span>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
 
   <h4>gpu</h4>
   <a href="../gpu/instance.html">Instance</a>
@@ -93,7 +98,7 @@ brand new page or an update to an existing one:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>module::ClassName — GameEngine</title>
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../../../../docs/style.css">
 </head>
 <body>
 <div class="wrap">

@@ -8,7 +8,7 @@ A `graphics::Renderer` implementation for self-luminous point objects. No G-buff
 no lighting pass, no shadows — every element emits, nothing is lit.
 
 **Status: wiring landed.** `graphics::renderers::PointRenderer` +
-`graphics::primitives::scene::PointInstance` + the `points` shader + `sandbox/point_test`
+`graphics::primitives::scene::PointInstance` + the `points` shader + `src/engine/sandbox/point_test`
 (`./run point_test`). Additive view-space billboards → HDR → tonemap → LDR, satisfies the
 concept, blits through `Presenter`. Still to do, in rough order:
 - **bloom** in shared post (core), toggleable — both this and the deferred renderer want
@@ -40,7 +40,7 @@ concept, blits through `Presenter`. Still to do, in rough order:
   `gpu::SharedInstanceBuffer` in `Sync::SimPriority` mode: the sim owns a private buffer,
   runs free, publishes snapshots into a ring the `PointRenderer` draws — the render thread
   never stalls the sim. (CPU-on-a-Worker orbital integration is the fallback if a machine
-  has no CUDA.) See `docs/gpu/interop.html`.
+  has no CUDA.) See `src/engine/docs/gpu/interop.html`.
 - Disable/replace the gradient sky (black, or a faint nebula billboard).
 - Recalibrate exposure for a near-black frame; auto-exposure is a nice-to-have.
 - Scale/precision: bounded coordinates (±~1000 units) is fine for a first version;

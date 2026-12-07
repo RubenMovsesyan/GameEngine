@@ -1,6 +1,6 @@
 #include "buildcpp/build.hpp"
 #include "buildcpp/cuda.hpp"
-#include "build_recipe.hpp"
+#include "src/engine/build_recipe.hpp"
 
 #include <cstdlib>
 #include <map>
@@ -32,8 +32,8 @@ int main(int argc, char** argv) {
 	// Output is always considered stale.
 	//   { .cu source, sandbox directory }
 	const std::vector<std::pair<std::string, std::string>> cuda_kernels = {
-	    {"sandbox/cuda_points_test/integrate.cu", "sandbox/cuda_points_test"},
-	    {"sandbox/galaxy_sim/nbody.cu", "sandbox/galaxy_sim"},
+	    {"src/engine/sandbox/cuda_points_test/integrate.cu", "src/engine/sandbox/cuda_points_test"},
+	    {"src/engine/sandbox/galaxy_sim/nbody.cu", "src/engine/sandbox/galaxy_sim"},
 	};
 	std::map<std::string, Task*> cuda_ptx_task; // sandbox dir -> its nvcc task (absent if up to date)
 	if (cuda) {
@@ -56,26 +56,28 @@ int main(int argc, char** argv) {
 	// Each entry file is named after its directory (not a shared "main.cpp") so the build
 	// system's stem-keyed dependency map keeps the two binaries' objects separate.
 	std::vector<std::string> sandbox_mains = {
-	    "sandbox/model_test/model_test.cpp",
-	    "sandbox/point_test/point_test.cpp",
-	    "sandbox/asset_test/asset_test.cpp",
-	    "sandbox/asset_stress/asset_stress.cpp",
+	    "src/engine/sandbox/model_test/model_test.cpp",
+	    "src/engine/sandbox/point_test/point_test.cpp",
+	    "src/engine/sandbox/asset_test/asset_test.cpp",
+	    "src/engine/sandbox/asset_stress/asset_stress.cpp",
 	};
 	if (!metal) {
-	    sandbox_mains.push_back("sandbox/recorder_test/recorder_test.cpp");
-	    sandbox_mains.push_back("sandbox/render_test/render_test.cpp"); // captures through Recorder
+	    sandbox_mains.push_back("src/engine/sandbox/recorder_test/recorder_test.cpp");
+	    sandbox_mains.push_back("src/engine/sandbox/render_test/render_test.cpp"); // captures through Recorder
 	}
 	if (cuda) {
-	    sandbox_mains.push_back("sandbox/cuda_points_test/cuda_points_test.cpp");
-	    sandbox_mains.push_back("sandbox/galaxy_sim/galaxy_sim.cpp");
+	    sandbox_mains.push_back("src/engine/sandbox/cuda_points_test/cuda_points_test.cpp");
+	    sandbox_mains.push_back("src/engine/sandbox/galaxy_sim/galaxy_sim.cpp");
 	}
 
 	for (const auto& main_source : sandbox_mains) {
 	    Task& main_object = engine.addTask(Output(Object(main_source)));
-	    const std::filesystem::path binary_name = std::filesystem::path(main_source).parent_path();
+	    // .build/bin/engine/<sandbox>; the CUDA lookup below is keyed by the sandbox's source dir.
+	    const std::filesystem::path sandbox_dir = std::filesystem::path(main_source).parent_path();
+	    const std::filesystem::path binary_name = std::filesystem::path("engine") / sandbox_dir.filename();
 	    // If this sandbox has a .cu, order its main compile after nvcc has produced the PTX
 	    // (the runtime cuModuleLoad path is baked into the source).
-	    if (auto it = cuda_ptx_task.find(binary_name.string()); it != cuda_ptx_task.end() && it->second != nullptr) {
+	    if (auto it = cuda_ptx_task.find(sandbox_dir.string()); it != cuda_ptx_task.end() && it->second != nullptr) {
 	        main_object.depends_on(*it->second);
 	    }
 	    Task& exe = engine.addTask(Output(Binary(std::filesystem::absolute(build.buildDir() / "bin" / binary_name))));

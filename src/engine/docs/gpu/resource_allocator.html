@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gpu::ResourceAllocator — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>gpu</h4>
+  <a href="interop.html">CUDA interop</a>
+  <a href="buffer_readback.html">BufferReadback</a>
+  <a class="here" href="resource_allocator.html">ResourceAllocator</a>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+  <a href="../graphics/recorder.html">Recorder</a>
+  <a href="../graphics/clear_renderer.html">ClearRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>gpu::ResourceAllocator</code></h1>
+<p class="lede">GPU memory for meshes and textures, sub-allocated from a few large blocks with VMA instead of one driver allocation per resource, and written by the decode workers so the frame thread only wraps it.</p>
+
+<h2>Role</h2>
+<p>
+  sokol's Vulkan backend calls <code>vkAllocateMemory</code> once for every buffer and image,
+  and frees each one the same way. On the RTX 4080 SUPER that is 55&ndash;250&nbsp;&micro;s to
+  allocate and ~22&nbsp;&micro;s per object to free: 75% of the upload time when streaming many
+  small assets, and as much again when releasing them
+  (<code>roadmap/async-gpu-upload.md</code>, step&nbsp;0). This class creates the
+  <code>VkImage</code>/<code>VkBuffer</code> itself in memory from
+  <a href="https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator">VMA</a> and hands
+  it to sokol, which still owns the resource id and still uploads the data.
+</p>
+<p>Nothing calls it directly. While one exists, <code>gpu::tryMakeBuffer</code> and
+  <code>gpu::tryMakeImage</code> send it every resource it <code>handles()</code>:</p>
+<pre><code>BufferHandle tryMakeBuffer(const sg_buffer_desc&amp; desc) {
+    // Immutable meshes and the like: sub-allocated memory (see ResourceAllocator).
+    if (ResourceAllocator* allocator = ResourceAllocator::active(); allocator != nullptr &amp;&amp; ResourceAllocator::handles(desc)) {
+        if (BufferHandle buffer = allocator-&gt;tryMakeBuffer(desc)) {
+            return buffer;
+        }
+    }
+    return tryMakeResource&lt;...&gt;(desc, "buffer"); // sokol's own allocation, as before
+}</code></pre>
+<p>That is immutable buffers and images with initial data: vertex and index buffers, textures.
+  Render targets, storage resources, dynamic resources and external-memory buffers stay with
+  sokol, and so does anything VMA or sokol refuses here.</p>
+
+<h2>How it works</h2>
+<ol>
+  <li><code>sg_vk_image_create_info(&amp;desc, &amp;info)</code> fills the
+    <code>VkImageCreateInfo</code> exactly as sokol would (format, usage, mips, flags), so the
+    image matches what sokol expects; <code>vmaCreateImage</code> creates it in a block.</li>
+  <li><code>sg_make_image</code> with <code>desc.vk_image</code> set wraps it. Because the desc
+    still carries its data, sokol uploads it through the per-frame staging buffer exactly as for
+    its own images.</li>
+  <li>The returned <code>ImageHandle</code>&rsquo;s deleter calls <code>sg_destroy_image</code>
+    (which releases sokol&rsquo;s slot but not the injected image) and then
+    <code>sg_vk_defer_release</code>, which puts <code>vmaDestroyImage</code> on sokol&rsquo;s
+    deferred-destruction queue: it runs once the GPU has finished every frame recorded so far.
+    The memory goes back to its block, and an empty block goes back to the driver.</li>
+</ol>
+<p>Buffers are the same with <code>sg_vk_buffer_create_info</code> and
+  <code>desc.vk_buffer</code>.</p>
+
+<h2>Worker uploads: prepare, then wrap</h2>
+<p>The path above still runs on the frame thread: sokol copies the data into its staging buffer
+  and records the copy. For assets there is a second path that moves the whole write to the
+  decode worker. The frame thread then only wraps finished memory in a sokol id:</p>
+<pre><code>// decode worker (loaders/image.cpp), right after decoding
+pixels.prepared = gpu::prepareImage(imageDesc(pixels));   // VkImage in VMA memory, pixels written
+if (pixels.prepared) {
+    pixels.bytes = {};                                    // nothing left for the frame thread to copy
+}
+
+// frame thread, AssetLibrary::update() -> Texture::tryCreate(PixelData&amp;&amp;)
+gpu::ImageHandle image = gpu::tryMakeImage(std::move(pixels.prepared)); // sg_make_image({.vk_image = ...}), no data</code></pre>
+<ul>
+  <li><strong>Images: host image copy</strong> (<code>VK_EXT_host_image_copy</code>, enabled by our
+    sokol when <code>sapp_desc.vulkan_host_image_copy</code> is set and the driver has it). The
+    image is created with <code>HOST_TRANSFER</code> usage; <code>vkTransitionImageLayoutEXT</code>
+    and <code>vkCopyMemoryToImageEXT</code> write every mip from the CPU and leave it in
+    <code>SHADER_READ_ONLY_OPTIMAL</code>, which is the state sokol gives a wrapped image with no
+    data. No command buffer, queue or staging buffer is involved. A format is only used if the
+    driver lists it with <code>HOST_IMAGE_TRANSFER</code> and says
+    <code>optimalDeviceAccess</code>, so the image keeps its fast layout (the
+    <code>HOST_TRANSFER</code> usage can turn compression off on some GPUs); otherwise that format
+    uploads on the frame thread.</li>
+  <li><strong>Buffers: resizable BAR.</strong> The buffer is allocated from memory that is both
+    device-local and host-visible, mapped, and written with one <code>memcpy</code>. Without
+    resizable BAR that heap is 256&nbsp;MB; when it is full, allocation fails and the mesh uploads
+    on the frame thread.</li>
+  <li><strong>Visibility.</strong> Both are CPU writes, which the queue submission that first uses the
+    resource makes visible to the GPU. The library's hand-off (a mutex) orders the worker's writes
+    before that submission.</li>
+  <li><strong>A prepared resource nobody wraps</strong> (a stale or cancelled load, a failed upload)
+    is freed at once, on whatever thread drops it, because the GPU never saw it.</li>
+  <li><strong>Fallback per resource.</strong> <code>gpu::prepare*</code> returns an empty
+    <code>Prepared</code> on Metal, with <code>GAMEENGINE_VMA=0</code> or
+    <code>GAMEENGINE_WORKER_UPLOADS=0</code>, without host image copy, or for any desc it doesn't
+    handle. The caller then keeps its CPU data and uploads on the frame thread as before.</li>
+</ul>
+
+<h2>Lifetime</h2>
+<p><code>app::Context</code> owns it: made right after <code>sg_setup()</code>, destroyed
+  right after <code>sg_shutdown()</code>. The order matters: <code>sg_shutdown()</code> runs the
+  last deferred releases, which need the allocator. If any resource is still alive when it is
+  destroyed, it logs an error and leaks the allocator rather than free memory under it.</p>
+
+<h2>Measured</h2>
+<p><code>asset_stress</code>, one binary with <code>GAMEENGINE_VMA=0</code> and <code>=1</code>
+  alternating, five runs each, scored by <code>tools/perf_compare.py</code>:</p>
+<table>
+  <tr><th></th><th>1,000 models, 256&sup2;</th><th>200 models, 1024&sup2;</th></tr>
+  <tr><td>level load</td><td>307 &rarr; 120 ms (&minus;61%)</td><td>371 &rarr; 329 ms (&minus;11%)</td></tr>
+  <tr><td>release frames, p99</td><td>2.05 &rarr; 0.89 ms</td><td>2.49 &rarr; 1.34 ms</td></tr>
+  <tr><td>present, p99</td><td>1.81 &rarr; 0.99 ms</td><td>2.31 &rarr; 1.48 ms</td></tr>
+  <tr><td><code>update()</code>, p99</td><td>2.47 &rarr; 2.70 ms</td><td>4.19 &rarr; 4.43 ms</td></tr>
+  <tr><td>loading frames, median</td><td>2.77 &rarr; 3.04 ms</td><td>3.30 &rarr; 3.37 ms</td></tr>
+</table>
+<p><strong>Worker uploads</strong> (<code>GAMEENGINE_WORKER_UPLOADS=0</code> vs <code>=1</code>, both with VMA, same method):</p>
+<table>
+  <tr><th></th><th>1,000 models, 256&sup2;</th><th>200 models, 1024&sup2;</th></tr>
+  <tr><td>level load</td><td>140 &rarr; 74 ms (&minus;47%)</td><td>352 &rarr; 185 ms (&minus;47%)</td></tr>
+  <tr><td><code>update()</code>, p99</td><td>2.81 &rarr; 2.34 ms</td><td>4.71 &rarr; 0.53 ms (&minus;89%)</td></tr>
+  <tr><td>loading frames, median</td><td>3.34 &rarr; 3.59 ms</td><td>3.26 &rarr; 0.38 ms</td></tr>
+  <tr><td>with <code>upload_ms = 0.3</code></td><td>load 334 &rarr; 86 ms, <code>update()</code> median 0.33 &rarr; 0.17 ms</td><td></td></tr>
+</table>
+<p>For many small assets the frame thread still spends its whole <code>upload_ms</code>, because it
+  wraps (~10&nbsp;&micro;s an asset, mostly sokol ids and the library) for as long as the budget
+  allows. So <code>LibraryConfig::upload_ms</code>, when left unset, is 0.5&nbsp;ms while worker
+  uploads are on (2&nbsp;ms otherwise). Against 2&nbsp;ms, the 1,000 models load just as fast
+  (71 &rarr; 76&nbsp;ms, within noise), the median loading frame drops from 3.10 to 1.53&nbsp;ms,
+  and <code>update()</code> p99 from 2.29 to 1.01&nbsp;ms. The
+  <code>present</code> p99 rose (1.0 &rarr; 1.9&nbsp;ms) only because loading now finishes in fewer
+  frames, so more of them draw nearly the whole scene. With all 1,000 models drawn at rest,
+  <code>present</code> is 0.77&nbsp;ms median either way, so BAR buffers and host-copied images
+  draw no slower.</p>
+<p>3,006 resources live in 10 blocks (528&nbsp;MB reserved for 483&nbsp;MB used) instead of 3,006 allocations. Loading frames got a little
+  heavier because the same 2&nbsp;ms upload budget now buys about three times the resources,
+  and because a new block is one <code>vkAllocateMemory</code> in the frame that needs it.</p>
+
+<h2>Worth knowing</h2>
+<ul>
+  <li><strong>Blocks are 64&nbsp;MB.</strong> A new block costs ~10&nbsp;&micro;s per MB here;
+    VMA&rsquo;s default 256&nbsp;MB blocks cost 1.6&ndash;4.7&nbsp;ms each in the frame that
+    needed one. At 64&nbsp;MB it is ~1&nbsp;ms (worst seen 2.4), and anything up to half a
+    block is still sub-allocated (a 2048&sup2; RGBA texture with mips is 22&nbsp;MB); bigger
+    resources get a dedicated allocation. With worker uploads, new blocks are allocated on the
+    workers instead of the frame thread.</li>
+  <li><strong><code>GAMEENGINE_VMA=0</code></strong> turns it off: every resource gets
+    sokol&rsquo;s own allocation again. For A/B measurements and as a way out if a driver
+    misbehaves.</li>
+  <li><strong>Vulkan only.</strong> Not built on Metal, where sokol&rsquo;s path is unchanged.
+    <strong>TODO:</strong> the Metal version (shared-storage textures written with
+    <code>replaceRegion</code> on the workers; <code>roadmap/async-gpu-upload.md</code>, step 7).</li>
+  <li><strong>Checked by <code>./check gpu</code></strong>: <code>asset_stress --churn</code> evicts
+    and reloads models while drawing, under the validation layer with synchronization checks,
+    and fails on any message. An early free shows up as
+    <code>VUID-vkDestroyBuffer-buffer-00922</code>.</li>
+  <li><strong><code>GAMEENGINE_WORKER_UPLOADS=0</code></strong> keeps VMA but makes every upload on
+    the frame thread again (the A/B above).</li>
+  <li><strong>Needs our sokol branch</strong> (<code>gameengine/vk-interop</code>): opt-in host image copy
+    in <code>sokol_app.h</code> (<code>sapp_desc.vulkan_host_image_copy</code>, reported as
+    <code>sapp_get_environment().vulkan.host_image_copy</code>),
+    <code>sg_image_desc.vk_image</code> / <code>sg_buffer_desc.vk_buffer</code> injection
+    (with or without data), <code>sg_vk_image_create_info</code> /
+    <code>sg_vk_buffer_create_info</code>, and <code>sg_vk_defer_release</code>. A wrapped
+    resource without data starts in sokol&rsquo;s read state, so sokol doesn&rsquo;t transition
+    it from <code>UNDEFINED</code> and throw the contents away. That is how prepared resources are wrapped.</li>
+  <li><code>asset_stress</code> prints <code>gpu memory: N resources in M VMA blocks</code>
+    after each level and release.</li>
+  <li><code>prepare*()</code> and dropping a <code>Prepared</code> work on any thread (VMA is
+    thread-safe; <code>sg_vk_*_create_info</code> only reads sokol's setup). Everything else is frame
+    thread only, like the rest of sokol.</li>
+</ul>
+
+<footer>Source: <code>src/engine/gpu/resource_allocator.hpp</code>, <code>src/engine/gpu/resource_allocator.cpp</code></footer>
+
+</main>
+</div>
+</body>
+</html>

@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
 	}
 
 	// Applications (src/apps/<name>): each its own component, built on the engine's exports.
-	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine_build, .binary = std::filesystem::absolute(build.buildDir() / "bin" / "apps" / "cooker")}});
+	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine_build, .bin_dir = std::filesystem::absolute(build.buildDir() / "bin" / "apps")}});
 
 	build.build();
 

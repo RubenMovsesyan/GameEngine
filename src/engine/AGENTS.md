@@ -30,6 +30,7 @@ graphics/   the graphics engine -- the Renderer concept, Presenter and Recorder 
   renderers/         whole rendering strategies (DeferredRenderer, PointRenderer, ClearRenderer)
 scene/      Model + Material assets (handles + local transforms), submitModel/resolve to draw them
 assets/     AssetLibrary (handles, scopes, budgets, hot reload), JobPool + built-in loaders in loaders/ (glTF, image)
+            ktx2.hpp: the cooked-texture file format (KTX2 layout + formats), written by the cooker app
 app/        Application<State> (owns the State + frame loop) over Context (window, input, workers)
 utils/      small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg, FrameHooks:
             per-frame work run before the State's frame())

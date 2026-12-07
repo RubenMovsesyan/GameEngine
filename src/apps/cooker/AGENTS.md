@@ -4,49 +4,78 @@ An application node: turns source assets into cooked ones -- textures first (PNG
 -> GPU block-compressed KTX2 with pre-built mips; roadmap item 5). Repository rules (node
 layout, the dependency rule, building, `./check`) are in the root `AGENTS.md`.
 
-**Status: skeleton.** The window, the four panels and the preview renderer are wired; nothing
-cooks yet. Docs: `docs/index.html` here.
+**Status:** cooked files can be written: `--cook <dir>` (headless) decodes every source image with
+the engine's decoder, encodes each mip level (bc7enc_rdo) and writes a KTX2 per image into
+`.cooked/`. The window does the same for the selected image (or all) and shows it next to its
+source with its PSNR. Not yet: a staleness check (it always re-cooks), Zstd, embedded glTF
+images, and the engine reading cooked files. Docs:
+`docs/index.html` here.
 
 ## Dependencies
 
-Declared in `build_recipe.hpp`: node `engine`; externals `sokol`, `imgui`, `devtools`. Including
-anything else (stb, cgltf, Eigen, another app) fails `./check` (`tools/check_deps.py`), even
-where it would compile. A new external -- the BC7 encoder, a KTX2 writer, zstd -- is added to
-`external/` and declared here, not in the engine.
+Declared in `build_recipe.hpp`: node `engine`; externals `sokol`, `imgui`, `devtools`,
+`bc7enc_rdo`, `sokol/util` (sokol_imgui, for ImGui::Image). Including anything else (stb, cgltf, Eigen, another app) fails `./check`
+(`tools/check_deps.py`), even where it would compile. A new external -- another encoder, zstd -- is added to `external/` and
+declared here, not in the engine (check its license first: `roadmap/licensing.md`).
 
 What belongs where as cooking lands:
-- **Engine:** anything the game needs at run time -- the KTX2 *reader*/loader, the cooked file
-  format's definitions, the cooked-asset lookup. The engine must load cooked files without this
-  app.
-- **Here:** everything that only produces cooked files -- encoders, the cook cache, the GUI, a
-  later `--headless` batch mode.
+- **Engine:** anything the game needs at run time -- the cooked file format's definitions
+  (`engine/assets/ktx2.hpp`, already there), the KTX2 reader/loader, the cooked-asset lookup.
+  The engine must load cooked files without this app.
+- **Here:** everything that only produces cooked files -- encoders, the KTX2 writer, the cook
+  cache, the GUI, the `--cook` batch mode.
 
 ## Layout
 
 ```
 build_recipe.hpp     the cooker component: its sources, its declared nodes/externals
-cooker_main.cpp      main(): app::Application<cooker::Cooker>
-cooker.hpp/.cpp      the State: CLI (--root, --frames), the AssetLibrary, panels, renderer
-cook_settings.hpp    CookSettings (format, quality): what the settings panel edits
-gui/                 one ImGui panel per file, placed by gui/layout.hpp (no docking)
+cooker_main.cpp      main(): --cook (headless, no window) or app::Application<cooker::Cooker>
+cooker.hpp/.cpp      the State: CLI (--root, --out, --select, --frames), the jobs, panels, renderer
+job.hpp              Job<T>: a background thread polled from the frame (scan, load, cook, cook all)
+cook_settings.hpp    CookSettings (format, quality, encoder, colour space)
+cook/                cooking, no window: linked into the app and into cooker_test
+  encoder.*          the Encoder table (one entry per library) + fetchBlock()
+  bc7enc_rdo_encoder.*  bc7enc (BC7) + rgbcx (BC4, BC5)
+  ktx2_writer.*      Ktx2Texture -> .ktx2 bytes / file (DFD, sorted metadata, levels smallest first)
+  cook.*             cookPixels, cookSource, cookFile, cookDirectory, cookedPath, listSourceImages
+  decode.*           cooked level -> RGBA8 on the CPU (bc7decomp, rgbcx) and psnr()
+tests/cooker_test.cpp  headless checks (./check, also ASan + TSan)
+gui/                 one ImGui panel per file, placed by gui/layout.hpp (no docking), + FolderPicker
 preview/             PreviewRenderer, the cooker's graphics::Renderer
 docs/                index.html
 ```
 
 Includes name the node: `#include <apps/cooker/gui/log_panel.hpp>`, `#include <engine/...>`.
-Namespaces: `cooker::`, `cooker::gui::`, `cooker::preview::`.
+Namespaces: `cooker::`, `cooker::cook::`, `cooker::gui::`, `cooker::preview::`.
 
 ## Running
 
 ```sh
-./run cooker [--root <dir>]       # browse the source images under <dir> (default: .)
-./run cooker --frames 60          # quit after 60 frames (./check gpu runs this, normal and ASan)
+./run cooker [--root <dir>] [--out <dir>]   # browse <dir> (default .), cook into <out> (default .cooked)
+./run cooker --select <file>      # once listed, select <file> (relative to the root) and cook it
+./run cooker --frames 60          # quit 60 frames after the last job (./check gpu: --select + --frames, normal and ASan)
+./run cooker --cook <dir> [--out .cooked] [--format BC7|BC5|BC4|RGBA8] [--quality fast|normal|high]
+             [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]
+                                  # headless: every image under <dir> -> <out>/<path>@<color>.ktx2
+./run cooker_test                 # the cook/ checks; non-zero on failure
 ```
 
 ## Conventions
 
 - The whole window is ImGui through the engine's `app::DebugUI` (kept visible). If a second app
   needs a full-window GUI, generalize it in the engine rather than copying it here.
-- Every `sg_*` call stays on the frame thread, as in the engine; cooking work will run on
-  `app::Worker`s or the asset library's job pool.
+- `cook/` never calls `sg_*` and needs no window: `--cook` runs before any Application exists,
+  and cookDirectory() cooks a file per thread. An Encoder's encode() must be thread-safe and
+  deterministic (same input, same bytes; cooker_test checks both). Bump an encoder's `version`
+  when its output changes, and `cook::kCookVersion` when the cook's does.
+- **Adding an encoder:** an EncoderId + name in `cook_settings.hpp`, a file implementing
+  supports()/encode(), a row in `cook/encoder.cpp`'s table, its sources in `build_recipe.hpp`,
+  and its formats in cooker_test's round trips.
+- cooker_test's PSNR floors sit a few dB under the measured values on purpose: a broken block
+  fetch still scores ~37 dB on the 256x256 image, so a loose floor would pass it.
+- The window never waits: anything slow (listing, decoding, cooking) is a `Job` polled each
+  frame, and only the frame thread calls `sg_*` (uploads via `Texture::tryCreate`). Call
+  `context.keepAwake()` while a job runs, or the window drops to its 20 fps idle rate
+  (`Cooker::kPacing`, the engine's `Config::pacing`).
+- The preview uploads sRGB formats under their UNORM twin: the swapchain isn't sRGB.
 - Update `docs/index.html` in the same change as the code.

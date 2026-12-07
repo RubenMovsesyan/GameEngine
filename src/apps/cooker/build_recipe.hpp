@@ -13,17 +13,18 @@ struct Cooker {
 
         // What this node may use (tools/check_deps.py reads these two lists; keep them literal).
         static constexpr std::array<std::string_view, 1> nodes = {"engine"};
-        static constexpr std::array<std::string_view, 3> externals = {"sokol", "imgui", "devtools"};
+        static constexpr std::array<std::string_view, 5> externals = {"sokol", "sokol/util", "imgui", "devtools", "bc7enc_rdo"};
 
         struct Options {
                 // The engine this app builds on: its use() and objects (build.component<GameEngine>).
                 const gameengine::GameEngine::Exports* engine = nullptr;
-                // Where the binary goes: <build dir>/bin/apps/cooker.
-                std::filesystem::path binary;
+                // Where the binaries go (<build dir>/bin/apps): cooker and cooker_test.
+                std::filesystem::path bin_dir;
         };
         struct Exports {
                 BuildGroup& group;
                 Task& binary;
+                Task& test;
         };
 
         static Exports configure(Component& component, const Options& options) {
@@ -31,23 +32,58 @@ struct Cooker {
             options.engine->use(group); // <engine/...>, the engine's externals, defines, links
             group.addInclude(Include<Direct>(gameengine::nodeIncludeView(component, "apps/cooker"))); // <apps/cooker/...>
 
-            const std::vector<std::string> sources = {
+            // Our own externals' include paths (the engine's come with use()).
+            for (std::string_view external : externals) {
+                group.addInclude(Include<Direct>(component.source(std::filesystem::path("external") / external)));
+            }
+
+            // Cooking itself, no window: linked into the app and into cooker_test.
+            const std::vector<std::string> cook_sources = {
+                "src/apps/cooker/cook/cook.cpp",
+                "src/apps/cooker/cook/encoder.cpp",
+                "src/apps/cooker/cook/bc7enc_rdo_encoder.cpp",
+                "src/apps/cooker/cook/ktx2_writer.cpp",
+                "src/apps/cooker/cook/decode.cpp",
+                "external/bc7enc_rdo/bc7enc.cpp",    // BC7
+                "external/bc7enc_rdo/rgbcx.cpp",     // BC1-5 (we use BC4, BC5), and their decoders
+                "external/bc7enc_rdo/bc7decomp.cpp", // BC7 back to RGBA, to measure the error
+            };
+            // The window.
+            const std::vector<std::string> app_sources = {
                 "src/apps/cooker/cooker_main.cpp",
                 "src/apps/cooker/cooker.cpp",
                 "src/apps/cooker/gui/asset_browser.cpp",
                 "src/apps/cooker/gui/preview_panel.cpp",
                 "src/apps/cooker/gui/settings_panel.cpp",
                 "src/apps/cooker/gui/log_panel.cpp",
+                "src/apps/cooker/gui/folder_picker.cpp",
                 "src/apps/cooker/preview/preview_renderer.cpp",
             };
-            Task& binary = group.addTask(Output(Binary(options.binary)));
-            for (const auto& source : sources) {
-                binary.depends_on(group.addTask(Output(Object(component.source(source)))));
+            // Headless checks of cook/ (./check): round trips through the decoders, the KTX2 layout.
+            const std::vector<std::string> test_sources = {
+                "src/apps/cooker/tests/cooker_test.cpp",
+            };
+
+            std::vector<std::reference_wrapper<Task>> cook_objects;
+            for (const auto& source : cook_sources) {
+                cook_objects.push_back(group.addTask(Output(Object(component.source(source)))));
             }
-            for (Task& object : options.engine->objects) {
-                binary.depends_on(object);
-            }
-            return {group, binary};
+            const auto link = [&](const std::string& name, const std::vector<std::string>& sources) -> Task& {
+                Task& binary = group.addTask(Output(Binary(options.bin_dir / name)));
+                for (const auto& source : sources) {
+                    binary.depends_on(group.addTask(Output(Object(component.source(source)))));
+                }
+                for (Task& object : cook_objects) {
+                    binary.depends_on(object);
+                }
+                for (Task& object : options.engine->objects) {
+                    binary.depends_on(object);
+                }
+                return binary;
+            };
+            Task& binary = link("cooker", app_sources);
+            Task& test = link("cooker_test", test_sources);
+            return {group, binary, test};
         }
 };
 static_assert(BuildRecipe<Cooker>);

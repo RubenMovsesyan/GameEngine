@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>assets::ktx2 — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+  <a href="../graphics/recorder.html">Recorder</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/clear_renderer.html">ClearRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+  <a href="../gpu/buffer_readback.html">BufferReadback</a>
+  <a href="../gpu/resource_allocator.html">ResourceAllocator</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+  <a class="here" href="../assets/ktx2.html">KTX2 format</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>assets::ktx2</code></h1>
+<p class="lede">The KTX 2.0 file layout and the pixel formats cooked textures use. Definitions only, shared by the
+engine (which will read cooked textures) and the cooker app (which writes them). No reader yet.</p>
+
+<h2>Why it lives in the engine</h2>
+<p>
+  Cooked textures are produced by <code>src/apps/cooker</code> and consumed by the game at run time. The
+  dependency rule says the engine depends on no app, so anything both sides need &mdash; the format &mdash; belongs
+  here, and the cooker uses it. The writer (<code>cooker::cook::encodeKtx2</code>) is cooker code; the reader, when
+  it comes, is an engine loader. Both build on these definitions, so they can't disagree about the layout.
+</p>
+
+<h2>The file</h2>
+<pre><code>0   identifier (12 bytes)                        kIdentifier
+12  header (68 bytes: Header's fields in order, no padding -- serialize field by field)
+80  level index: one LevelIndex (24 bytes) per mip, level 0 (largest) first
+    data format descriptor (DFD), 4-aligned
+    key/value data (KVD), 4-aligned: sorted keys, our metadata
+    mip data, smallest level first, each aligned to levelAlignment(format)</code></pre>
+<p>
+  Levels are stored smallest first so a streamer can read the small mips with one short read from the front;
+  the level index still lists level 0 first. All fields are little-endian (asserted at compile time).
+</p>
+
+<h2>Formats</h2>
+<pre><code>struct FormatInfo {
+        sg_pixel_format format;
+        u32 vk_format;      // the number stored in the header; written out, so Metal needs no Vulkan headers
+        u32 block_width;
+        u32 block_height;
+        u32 block_bytes;
+        bool srgb;
+        DfdModel model;
+        std::string_view name;
+};</code></pre>
+<table>
+  <tr><th>sokol</th><th>VkFormat</th><th>block</th><th>bytes/pixel</th></tr>
+  <tr><td><code>RGBA8</code> / <code>SRGB8A8</code></td><td>37 / 43</td><td>1&times;1, 4 bytes</td><td>4</td></tr>
+  <tr><td><code>BC4_R</code></td><td>139</td><td>4&times;4, 8 bytes</td><td>0.5</td></tr>
+  <tr><td><code>BC5_RG</code></td><td>141</td><td>4&times;4, 16 bytes</td><td>1</td></tr>
+  <tr><td><code>BC7_RGBA</code> / <code>BC7_SRGBA</code></td><td>145 / 146</td><td>4&times;4, 16 bytes</td><td>1</td></tr>
+</table>
+<p>
+  <code>formatInfo(sg_pixel_format)</code> and <code>formatInfoFromVk(u32)</code> look entries up;
+  <code>levelExtent</code>, <code>levelByteSize</code> (whole blocks, rounded up at the edges) and
+  <code>levelAlignment</code> (lcm(block bytes, 4)) give each level's size and placement.
+</p>
+
+<footer>Source: <code>src/engine/assets/ktx2.hpp</code>. Spec: KTX 2.0 (Khronos registry).</footer>
+</main>
+</div>
+</body>
+</html>

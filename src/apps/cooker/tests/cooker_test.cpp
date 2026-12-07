@@ -1,0 +1,418 @@
+#define RLOG_IMPLEMENTATION
+#include <rlog.h>
+
+// Headless checks of the cooker's cook/ (no window, no GPU): each encoder's output decoded back
+// and measured, the KTX2 files' layout byte by byte, and cooking files and directories.
+//
+//   ./run cooker_test     exits non-zero if anything fails (./check runs it, also under ASan and TSan)
+
+#include <apps/cooker/cook/cook.hpp>
+#include <apps/cooker/cook/decode.hpp>
+#include <apps/cooker/cook/encoder.hpp>
+
+#include <engine/assets/ktx2.hpp>
+#include <engine/assets/loaders/image.hpp>
+#include <engine/sandbox/common/generated_assets.hpp>
+
+#include <unistd.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+namespace {
+
+namespace ktx2 = assets::ktx2;
+namespace cook = cooker::cook;
+using assets::loaders::ColorSpace;
+using cooker::CookSettings;
+using cooker::TextureFormat;
+using graphics::primitives::scene::PixelData;
+
+int g_checks = 0;
+int g_failures = 0;
+
+#define CHECK(condition)                                                     \
+    do {                                                                     \
+        g_checks++;                                                          \
+        if (!(condition)) {                                                  \
+            g_failures++;                                                    \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+        }                                                                    \
+    } while (0)
+
+// A test image with what real textures have: smooth gradients, edges, and fine noise. sRGB- or
+// linear-tagged RGBA8 with its full mip chain, as the engine's decoder returns it.
+PixelData testImage(u32 width, u32 height, ColorSpace space, u32 seed = 1) {
+    PixelData pixels;
+    pixels.format = space == ColorSpace::Srgb ? SG_PIXELFORMAT_SRGB8A8 : SG_PIXELFORMAT_RGBA8;
+    pixels.width = width;
+    pixels.height = height;
+    pixels.bytes.resize(usize{width} * height * 4);
+    u32 state = seed * 2654435761u;
+    for (u32 y = 0; y < height; ++y) {
+        for (u32 x = 0; x < width; ++x) {
+            state = state * 1664525u + 1013904223u;
+            const f32 noise = static_cast<f32>(state >> 24) / 255.0f - 0.5f;
+            const f32 u = static_cast<f32>(x) / static_cast<f32>(width);
+            const f32 v = static_cast<f32>(y) / static_cast<f32>(height);
+            const bool stripe = ((x / 24) + (y / 24)) % 2 == 0;
+            u8* texel = &pixels.bytes[(usize{y} * width + x) * 4];
+            texel[0] = static_cast<u8>(std::clamp(255.0f * u + 12.0f * noise, 0.0f, 255.0f));
+            texel[1] = static_cast<u8>(std::clamp(255.0f * (0.5f + 0.5f * std::sin(6.0f * v)) + 12.0f * noise, 0.0f, 255.0f));
+            texel[2] = static_cast<u8>(stripe ? 200 : 40);
+            texel[3] = static_cast<u8>(std::clamp(255.0f * (1.0f - 0.5f * u * v), 0.0f, 255.0f));
+        }
+    }
+    pixels.levels = {{0, pixels.bytes.size()}};
+    assets::loaders::buildMipChain(pixels);
+    return pixels;
+}
+
+cook::RgbaLevel level(const PixelData& pixels, u32 index) {
+    return {ktx2::levelExtent(pixels.width, index), ktx2::levelExtent(pixels.height, index), std::span(pixels.bytes).subspan(pixels.levels[index].offset, pixels.levels[index].size)};
+}
+
+// Encodes level `index` and returns its PSNR against the source.
+double roundTrip(const PixelData& pixels, u32 index, TextureFormat format, const CookSettings& settings, u32 channels) {
+    const cook::RgbaLevel source = level(pixels, index);
+    const auto encoded = cook::encoder(settings.encoder).encode(source, format, settings);
+    CHECK(encoded.has_value());
+    if (!encoded) {
+        return 0.0;
+    }
+    const ktx2::FormatInfo info = *ktx2::formatInfo(format == TextureFormat::BC4 ? SG_PIXELFORMAT_BC4_R : format == TextureFormat::BC5 ? SG_PIXELFORMAT_BC5_RG
+                                                                                                                                       : SG_PIXELFORMAT_BC7_RGBA);
+    CHECK(encoded->size() == ktx2::levelByteSize(info, source.width, source.height));
+    const auto decoded = cook::decodeLevel(info.format, *encoded, source.width, source.height);
+    CHECK(decoded.has_value());
+    return decoded ? cook::psnr(source.pixels, *decoded, channels) : 0.0;
+}
+
+// Floors a few dB under what the encoders measure on testImage() (BC7 ~48 dB, BC4/BC5 ~51-53).
+// Tight on purpose: a broken block fetch (every row of a block read from the first) still scores
+// ~37 dB, which a loose "looks fine" floor of 35 would pass.
+constexpr double kBc7MinDb = 45.0;
+// The same pattern squeezed into 70x45 is harder (~40 dB; 72x48, with no partial edge blocks,
+// measures the same, so it's the content, not the edges).
+constexpr double kBc7SmallMinDb = 38.0;
+constexpr double kBc45MinDb = 48.0;
+
+void testBc7() {
+    for (const ColorSpace space : {ColorSpace::Srgb, ColorSpace::Linear}) {
+        const PixelData pixels = testImage(256, 256, space);
+        double previous = 0.0;
+        for (const cooker::CookQuality quality : {cooker::CookQuality::Fast, cooker::CookQuality::Normal, cooker::CookQuality::High}) {
+            const CookSettings settings{.format = TextureFormat::BC7, .quality = quality, .color_space = space};
+            const double db = roundTrip(pixels, 0, TextureFormat::BC7, settings, 4);
+            std::printf("  BC7 %s %s: %.1f dB\n", cooker::kColorSpaceNames[static_cast<usize>(space)].data(), cooker::kCookQualityNames[static_cast<usize>(quality)].data(), db);
+            CHECK(db > kBc7MinDb);
+            CHECK(db > previous - 0.5); // more effort never makes it noticeably worse
+            previous = db;
+        }
+        // Sizes that aren't a multiple of 4 (edge blocks), and the 1x1 tail of the chain.
+        const PixelData odd = testImage(70, 45, space, 7);
+        const CookSettings settings{.format = TextureFormat::BC7, .color_space = space};
+        const double edges = roundTrip(odd, 0, TextureFormat::BC7, settings, 4);
+        const double tail = roundTrip(odd, static_cast<u32>(odd.levels.size() - 1), TextureFormat::BC7, settings, 4);
+        std::printf("  BC7 %s 70x45: %.1f dB, its 1x1 level: %.1f dB\n", cooker::kColorSpaceNames[static_cast<usize>(space)].data(), edges, tail);
+        CHECK(edges > kBc7SmallMinDb);
+        CHECK(tail > kBc7MinDb);
+    }
+}
+
+void testBc4Bc5() {
+    const PixelData pixels = testImage(128, 128, ColorSpace::Linear);
+    for (const cooker::CookQuality quality : {cooker::CookQuality::Fast, cooker::CookQuality::High}) {
+        const CookSettings settings{.quality = quality, .color_space = ColorSpace::Linear};
+        const double bc5 = roundTrip(pixels, 0, TextureFormat::BC5, settings, 2);
+        const double bc4 = roundTrip(pixels, 0, TextureFormat::BC4, settings, 1);
+        std::printf("  BC5 %s: %.1f dB, BC4: %.1f dB\n", cooker::kCookQualityNames[static_cast<usize>(quality)].data(), bc5, bc4);
+        CHECK(bc5 > kBc45MinDb);
+        CHECK(bc4 > kBc45MinDb);
+    }
+}
+
+void testEncoderErrors() {
+    const cook::Encoder& coder = cook::encoder(cooker::EncoderId::Bc7encRdo);
+    CHECK(coder.name == "bc7enc_rdo");
+    CHECK(!coder.supports(TextureFormat::RGBA8));
+    const std::vector<u8> pixels(16 * 4);
+    CHECK(!coder.encode({4, 4, pixels}, TextureFormat::RGBA8, {}).has_value());
+    CHECK(!coder.encode({4, 5, pixels}, TextureFormat::BC7, {}).has_value()); // size mismatch
+    CHECK(!coder.encode({0, 0, {}}, TextureFormat::BC7, {}).has_value());
+
+    // Deterministic: the same input gives the same bytes.
+    const PixelData image = testImage(64, 64, ColorSpace::Srgb);
+    CHECK(coder.encode(level(image, 0), TextureFormat::BC7, {}) == coder.encode(level(image, 0), TextureFormat::BC7, {}));
+    // ... and the quality setting reaches the library: more effort gives different blocks.
+    CHECK(coder.encode(level(image, 0), TextureFormat::BC7, {.quality = cooker::CookQuality::Fast}) != coder.encode(level(image, 0), TextureFormat::BC7, {.quality = cooker::CookQuality::High}));
+}
+
+void testCookedFormat() {
+    const auto format = [](TextureFormat f, ColorSpace s) { return cook::cookedFormat({.format = f, .color_space = s}); };
+    CHECK(format(TextureFormat::BC7, ColorSpace::Srgb) == SG_PIXELFORMAT_BC7_SRGBA);
+    CHECK(format(TextureFormat::BC7, ColorSpace::Linear) == SG_PIXELFORMAT_BC7_RGBA);
+    CHECK(format(TextureFormat::RGBA8, ColorSpace::Srgb) == SG_PIXELFORMAT_SRGB8A8);
+    CHECK(format(TextureFormat::BC5, ColorSpace::Linear) == SG_PIXELFORMAT_BC5_RG);
+    CHECK(format(TextureFormat::BC4, ColorSpace::Linear) == SG_PIXELFORMAT_BC4_R);
+    CHECK(!format(TextureFormat::BC5, ColorSpace::Srgb).has_value()); // data is never sRGB
+    CHECK(!format(TextureFormat::BC4, ColorSpace::Srgb).has_value());
+}
+
+// --- KTX2 layout, read back independently of the writer ---------------------------------------
+
+u32 read32(std::span<const u8> bytes, u64 offset) {
+    u32 value = 0;
+    std::memcpy(&value, &bytes[offset], 4);
+    return value;
+}
+u64 read64(std::span<const u8> bytes, u64 offset) {
+    u64 value = 0;
+    std::memcpy(&value, &bytes[offset], 8);
+    return value;
+}
+
+// Every rule of the KTX2 spec the writer has to follow, checked on `file`, which should hold
+// `texture`. Returns the key/value pairs.
+std::vector<std::pair<std::string, std::string>> checkLayout(std::span<const u8> file, const cook::Ktx2Texture& texture) {
+    std::vector<std::pair<std::string, std::string>> metadata;
+    CHECK(file.size() >= 80);
+    if (file.size() < 80) {
+        return metadata;
+    }
+    const ktx2::FormatInfo info = *ktx2::formatInfo(texture.format);
+    const u32 levels = static_cast<u32>(texture.levels.size());
+
+    CHECK(std::memcmp(file.data(), ktx2::kIdentifier.data(), 12) == 0);
+    CHECK(read32(file, 12) == info.vk_format);
+    CHECK(read32(file, 16) == 1); // typeSize
+    CHECK(read32(file, 20) == texture.width);
+    CHECK(read32(file, 24) == texture.height);
+    CHECK(read32(file, 28) == 0); // depth
+    CHECK(read32(file, 32) == 0); // layers
+    CHECK(read32(file, 36) == 1); // faces
+    CHECK(read32(file, 40) == levels);
+    CHECK(read32(file, 44) == 0); // no supercompression
+    const u32 dfd_offset = read32(file, 48);
+    const u32 dfd_length = read32(file, 52);
+    const u32 kvd_offset = read32(file, 56);
+    const u32 kvd_length = read32(file, 60);
+    CHECK(read64(file, 64) == 0 && read64(file, 72) == 0); // no supercompression global data
+
+    // DFD: right after the level index; its first word is its own length.
+    CHECK(dfd_offset == 80 + 24 * levels);
+    CHECK(dfd_offset % 4 == 0);
+    CHECK(read32(file, dfd_offset) == dfd_length);
+    const u16 block_size = static_cast<u16>(read32(file, dfd_offset + 8) >> 16);
+    CHECK(dfd_length == 4u + block_size);
+    CHECK((block_size - 24) % 16 == 0);
+    CHECK(file[dfd_offset + 12] == static_cast<u8>(info.model));
+    CHECK(file[dfd_offset + 14] == (info.srgb ? 2 : 1)); // transfer function
+    CHECK(file[dfd_offset + 16] == info.block_width - 1);
+    CHECK(file[dfd_offset + 17] == info.block_height - 1);
+    CHECK(file[dfd_offset + 20] == info.block_bytes);
+
+    // KVD: 4-aligned after the DFD, keys sorted, each entry padded to 4.
+    CHECK(kvd_offset == dfd_offset + dfd_length);
+    u64 cursor = kvd_offset;
+    while (cursor < u64{kvd_offset} + kvd_length) {
+        const u32 length = read32(file, cursor);
+        const char* text = reinterpret_cast<const char*>(&file[cursor + 4]);
+        const std::string key(text);
+        const std::string value(text + key.size() + 1);
+        CHECK(key.size() + 1 + value.size() + 1 == length);
+        CHECK(metadata.empty() || metadata.back().first < key);
+        metadata.emplace_back(key, value);
+        cursor += 4 + length;
+        cursor = (cursor + 3) / 4 * 4;
+    }
+    CHECK(cursor == u64{kvd_offset} + kvd_length);
+
+    // Levels: stored smallest first, aligned, back to back (but for padding) to the end of the file.
+    u64 end = cursor;
+    for (u32 index = levels; index-- > 0;) {
+        const u64 offset = read64(file, 80 + 24 * index);
+        const u64 length = read64(file, 80 + 24 * index + 8);
+        CHECK(read64(file, 80 + 24 * index + 16) == length); // uncompressed length
+        CHECK(offset >= end);
+        CHECK(offset - end < ktx2::levelAlignment(info));
+        CHECK(offset % ktx2::levelAlignment(info) == 0);
+        CHECK(length == ktx2::levelByteSize(info, ktx2::levelExtent(texture.width, index), ktx2::levelExtent(texture.height, index)));
+        CHECK(offset + length <= file.size());
+        if (offset + length <= file.size()) {
+            CHECK(std::memcmp(&file[offset], texture.levels[index].data(), length) == 0);
+        }
+        end = offset + length;
+    }
+    CHECK(end == file.size());
+    return metadata;
+}
+
+std::string find(const std::vector<std::pair<std::string, std::string>>& metadata, const std::string& key) {
+    for (const auto& [k, v] : metadata) {
+        if (k == key) {
+            return v;
+        }
+    }
+    return "<missing>";
+}
+
+void testKtx2Layout() {
+    struct Case {
+            TextureFormat format;
+            ColorSpace space;
+            u32 width, height;
+    };
+    for (const Case& test : {Case{TextureFormat::BC7, ColorSpace::Srgb, 256, 256}, Case{TextureFormat::BC7, ColorSpace::Linear, 70, 45}, Case{TextureFormat::BC5, ColorSpace::Linear, 64, 32}, Case{TextureFormat::BC4, ColorSpace::Linear, 33, 9}, Case{TextureFormat::RGBA8, ColorSpace::Srgb, 13, 7}, Case{TextureFormat::RGBA8, ColorSpace::Linear, 1, 1}}) {
+        const CookSettings settings{.format = test.format, .color_space = test.space};
+        const auto texture = cook::cookPixels(testImage(test.width, test.height, test.space), settings);
+        CHECK(texture.has_value());
+        if (!texture) {
+            continue;
+        }
+        CHECK(texture->levels.size() == static_cast<usize>(std::bit_width(std::max(test.width, test.height))));
+        const auto file = cook::encodeKtx2(*texture);
+        CHECK(file.has_value());
+        if (!file) {
+            continue;
+        }
+        const auto metadata = checkLayout(*file, *texture);
+        CHECK(find(metadata, "KTXwriter") == "GameEngine cooker");
+        CHECK(find(metadata, "gameengine.cook.encoder") == "bc7enc_rdo 1");
+        CHECK(find(metadata, "gameengine.cook.version") == std::to_string(cook::kCookVersion));
+        CHECK(find(metadata, "gameengine.cook.settings").starts_with("format="));
+
+        // A single level (no mips) is a valid file too.
+        cook::Ktx2Texture one = *texture;
+        one.levels.resize(1);
+        const auto single = cook::encodeKtx2(one);
+        CHECK(single.has_value());
+        if (single) {
+            checkLayout(*single, one);
+        }
+    }
+}
+
+void testKtx2Rejects() {
+    const auto texture = cook::cookPixels(testImage(16, 16, ColorSpace::Srgb), {});
+    CHECK(texture.has_value());
+    if (!texture) {
+        return;
+    }
+    cook::Ktx2Texture bad = *texture;
+    bad.levels[1].pop_back();
+    CHECK(!cook::encodeKtx2(bad).has_value()); // level of the wrong size
+
+    bad = *texture;
+    bad.levels.push_back(bad.levels.back());
+    CHECK(!cook::encodeKtx2(bad).has_value()); // more levels than a 16x16 chain has
+
+    bad = *texture;
+    bad.metadata.emplace_back("KTXorientation", "rd");
+    CHECK(!cook::encodeKtx2(bad).has_value()); // reserved key
+
+    bad = *texture;
+    bad.metadata.emplace_back("gameengine.cook.version", "2");
+    CHECK(!cook::encodeKtx2(bad).has_value()); // duplicate key
+
+    bad = *texture;
+    bad.format = SG_PIXELFORMAT_R32F;
+    CHECK(!cook::encodeKtx2(bad).has_value()); // not a format we write
+
+    bad = *texture;
+    bad.levels.clear();
+    CHECK(!cook::encodeKtx2(bad).has_value());
+}
+
+// --- Files and directories ----------------------------------------------------------------------
+
+std::vector<u8> readAll(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+void testCookFiles(const std::filesystem::path& dir) {
+    const std::filesystem::path root = dir / "res";
+    std::filesystem::create_directories(root / "nested");
+    std::filesystem::create_directories(root / ".hidden");
+    sandbox::writeTga(root / "a.tga", 64, 1);
+    sandbox::writeTga(root / "nested" / "b.tga", 128, 2);
+    sandbox::writeTga(root / "nested" / "c.tga", 32, 3);
+    sandbox::writeTga(root / ".hidden" / "skipped.tga", 32, 4);
+    std::ofstream(root / "broken.png") << "not a png";
+    std::ofstream(root / "notes.txt") << "not an image";
+
+    CHECK(cook::isSourceImage("x/Y.PNG"));
+    CHECK(!cook::isSourceImage("x/y.ktx2"));
+    const auto sources = cook::listSourceImages(root);
+    CHECK(sources.size() == 4); // a, broken, nested/b, nested/c; not .hidden/, not notes.txt
+    CHECK(sources.front() == "a.tga");
+
+    // One file: its metadata names the source.
+    const CookSettings settings;
+    const std::filesystem::path out = dir / "cooked";
+    const auto one = cook::cookFile(root / "a.tga", cook::cookedPath(root, out, "a.tga", settings), settings);
+    CHECK(one.has_value());
+    CHECK(cook::cookedPath(root, out, "nested/b.tga", settings) == out / "nested" / "b.tga@srgb.ktx2");
+    CHECK(cook::cookedPath(root, out, root / "a.tga", {.color_space = ColorSpace::Linear}) == out / "a.tga@linear.ktx2");
+    if (one) {
+        CHECK(std::filesystem::exists(one->output));
+        CHECK(!std::filesystem::exists(std::filesystem::path(one->output).concat(".tmp")));
+        CHECK(one->source_bytes == std::filesystem::file_size(root / "a.tga"));
+        CHECK(one->output_bytes == std::filesystem::file_size(one->output));
+        const std::vector<u8> file = readAll(one->output);
+        CHECK(std::memcmp(file.data(), ktx2::kIdentifier.data(), 12) == 0);
+        CHECK(read32(file, 12) == 146); // VK_FORMAT_BC7_SRGB_BLOCK
+        const std::string text(file.begin(), file.end());
+        CHECK(text.find("gameengine.source.fnv1a64") != std::string::npos);
+        CHECK(text.find((root / "a.tga").generic_string()) != std::string::npos);
+    }
+    CHECK(!cook::cookFile(root / "broken.png", out / "broken.ktx2", settings).has_value());
+    CHECK(!cook::cookFile(root / "missing.png", out / "missing.ktx2", settings).has_value());
+    CHECK(!std::filesystem::exists(out / "broken.ktx2"));
+
+    // The whole directory, on several threads and on one: the same files, the same bytes.
+    const cook::CookSummary many = cook::cookDirectory(root, dir / "many", settings, 4);
+    const cook::CookSummary single = cook::cookDirectory(root, dir / "single", settings, 1);
+    CHECK(many.cooked.size() == 3);
+    CHECK(many.failed.size() == 1);
+    CHECK(!many.failed.empty() && many.failed.front().first == "broken.png");
+    CHECK(single.cooked.size() == 3);
+    for (const char* name : {"a.tga@srgb.ktx2", "nested/b.tga@srgb.ktx2", "nested/c.tga@srgb.ktx2"}) {
+        CHECK(std::filesystem::exists(dir / "many" / name));
+        CHECK(readAll(dir / "many" / name) == readAll(dir / "single" / name));
+    }
+    CHECK(!std::filesystem::exists(dir / "many" / ".hidden"));
+
+    // An empty directory cooks nothing and fails nothing.
+    std::filesystem::create_directories(dir / "empty");
+    const cook::CookSummary none = cook::cookDirectory(dir / "empty", dir / "none", settings);
+    CHECK(none.cooked.empty() && none.failed.empty());
+}
+
+} // namespace
+
+int main() {
+    initLog(1024 * 1024);
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("cooker_test_" + std::to_string(getpid()));
+    std::filesystem::remove_all(dir);
+
+    std::printf("cooker_test: encoders\n");
+    testBc7();
+    testBc4Bc5();
+    testEncoderErrors();
+    testCookedFormat();
+    std::printf("cooker_test: KTX2 layout\n");
+    testKtx2Layout();
+    testKtx2Rejects();
+    std::printf("cooker_test: files\n");
+    testCookFiles(dir);
+
+    std::filesystem::remove_all(dir);
+    std::printf("cooker_test: %d checks, %d failed\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

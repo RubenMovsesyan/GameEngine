@@ -56,6 +56,7 @@
   <a href="assets/defaults.html">registerDefaultLoaders</a>
   <a href="assets/gltf.html">glTF loader</a>
   <a href="assets/image.html">image loader</a>
+  <a href="assets/ktx2.html">KTX2 format</a>
 
   <h4>app</h4>
   <a href="app/application.html">Application</a>
@@ -97,7 +98,7 @@
 </div>
 <div class="box">
   <div class="name">assets/</div>
-  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: every asset by handle — decoded on workers, uploaded under a per-frame budget, kept resident by scopes, evicted over a memory budget, reloaded when files change. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; cgltf and stb_image are implementation details of that directory alone.</div>
+  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: every asset by handle — decoded on workers, uploaded under a per-frame budget, kept resident by scopes, evicted over a memory budget, reloaded when files change. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; <a href="assets/ktx2.html"><code>ktx2.hpp</code></a> defines the cooked-texture file format the cooker app writes; cgltf and stb_image are implementation details of that directory alone.</div>
 </div>
 <div class="box">
   <div class="name">app/</div>
@@ -172,7 +173,7 @@ GAMEENGINE_SANITIZE=thread ./build # ThreadSanitizer, into .build-tsan/
 <table>
   <thead><tr><th>Command</th><th>Runs</th><th>Time</th></tr></thead>
   <tbody>
-    <tr><td><code>./check</code></td><td>The node dependency check (<code>tools/check_deps.py</code>, see the <a href="../../../docs/index.html#enforced">repository docs</a>), three builds (normal, ASan + UBSan, ThreadSanitizer), then <code>asset_test</code> (headless checks of <code>src/engine/assets</code>, every case under both <code>assets::Threading</code> modes) in each. No window.</td><td>seconds, after the first build</td></tr>
+    <tr><td><code>./check</code></td><td>The node dependency check (<code>tools/check_deps.py</code>, see the <a href="../../../docs/index.html#enforced">repository docs</a>), three builds (normal, ASan + UBSan, ThreadSanitizer), then <code>asset_test</code> (headless checks of <code>src/engine/assets</code>, every case under both <code>assets::Threading</code> modes) and the cooker's <code>cooker_test</code> in each. No window.</td><td>seconds, after the first build</td></tr>
     <tr><td><code>./check gpu</code></td><td>The above, plus <code>render_test</code> (a fixed scene compared pixel by pixel with <code>src/engine/sandbox/render_test/golden/</code>) and <code>asset_stress</code> (levels stream in and out, in both threading modes; fails on load errors or memory not returning to its baseline), normal and under ASan; then <code>asset_stress --churn</code> (models evicted and reloaded while drawing) under the Vulkan validation layer with synchronization checks, failing on any message.</td><td>about 90 seconds</td></tr>
     <tr><td><code>./check perf --save</code></td><td>Keeps the current build of <code>asset_stress</code> as the reference, in <code>.perf/</code> (not in git). Run it before the change.</td><td></td></tr>
     <tr><td><code>./check perf</code></td><td>Runs the reference and the current build alternately (5 runs each, vsync off) on two workloads &mdash; 1,000 small models, and 200 models with 1024&sup2; textures &mdash; and prints each metric as better, same or worse.</td><td>about 1.5&nbsp;min</td></tr>

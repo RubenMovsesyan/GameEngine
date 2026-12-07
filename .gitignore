@@ -10,3 +10,5 @@ src/engine/sandbox/*/test_assets/*
 .build-asan/
 .build-tsan/
 .perf/
+# Cooked assets (./run cooker --cook <dir>): build output, regenerated from the sources.
+.cooked/

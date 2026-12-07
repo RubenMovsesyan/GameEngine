@@ -1,12 +1,12 @@
 #!/bin/sh
 # One command that says whether a change still works, and whether it got faster or slower.
 #
-#   ./check              the node dependency check (tools/check_deps.py), build, asset_test, and
-#                        asset_test again under ASan + UBSan and under ThreadSanitizer (no window;
+#   ./check              the node dependency check (tools/check_deps.py), build, asset_test and
+#                        cooker_test, and both again under ASan + UBSan and under ThreadSanitizer (no window;
 #                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
 #                        allocator)
 #   ./check gpu          + render_test (image vs. golden), asset_stress and the apps (each opens,
-#                        draws and quits: cooker), normal and ASan, and
+#                        cooks one image through the window and quits: cooker), normal and ASan, and
 #                        asset_stress --churn under the Vulkan validation layer (fails on any
 #                        validation or synchronization message: a GPU resource freed too early)
 #   ./check perf --save  keep the current build as the perf reference (.perf/, not in git):
@@ -103,6 +103,10 @@ quick() {
 	# The empty DEBUGINFOD_URLS keeps the symbolizer from looking debug info up online.
 	step "asset_test (ThreadSanitizer)"
 	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 "$TSAN_BIN/asset_test"
+	step "cooker_test, normal, ASan + UBSan and ThreadSanitizer"
+	run .build/bin/apps/cooker_test
+	run .build-asan/bin/apps/cooker_test
+	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 .build-tsan/bin/apps/cooker_test
 }
 
 gpu() {
@@ -126,9 +130,14 @@ gpu() {
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2 --threading own
 	# The apps: each opens its window, draws, and quits cleanly.
-	step "apps: cooker (60 frames), normal and ASan + UBSan"
-	run .build/bin/apps/cooker --root src/engine/sandbox --frames 60
-	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root src/engine/sandbox --frames 60
+	# Lists the folder, decodes the selected image, cooks it on a background job and shows the
+	# BC7 result, then quits 60 frames after the last job.
+	step "apps: cooker (list, select, cook, 60 frames), normal and ASan + UBSan"
+	cooked_dir=$(mktemp -d)
+	run .build/bin/apps/cooker --root src/engine/sandbox --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root src/engine/sandbox --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run test -s "$cooked_dir/model_test/test_assets/smile.jpg@srgb.ktx2"
+	rm -rf "$cooked_dir"
 	# Evict and reload while drawing: catches GPU memory freed or reused while a frame still uses it.
 	step "asset_stress --churn (validation layer + sync validation)"
 	validated_run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 1 --churn 300

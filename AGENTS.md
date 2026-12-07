@@ -19,7 +19,7 @@ run            build, then launch an app or an engine sandbox
 src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
   apps/<name>/ application nodes, each built on the engine:
-    cooker/    turns source assets into cooked ones (src/apps/cooker/AGENTS.md). Skeleton.
+    cooker/    turns source assets into cooked ones (src/apps/cooker/AGENTS.md).
   libs/<name>/ (none yet) code shared by several apps that isn't engine code
 ```
 
@@ -76,7 +76,7 @@ mirror source paths into `.build/`.
 ## Checking a change
 
 ```sh
-./check               # dependency check, build + ASan + TSan builds, asset_test in all three (no window, seconds)
+./check               # dependency check, build + ASan + TSan builds, asset_test and cooker_test in all three (no window, seconds)
 ./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
                       #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
 ./check perf --save   # before a change: keep this build as the perf reference (.perf/)

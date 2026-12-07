@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace app {
 
@@ -117,6 +118,7 @@ void Context::initCallback(void* user_data) {
 void Context::frameCallback(void* user_data) {
     Context& app = *static_cast<Context*>(user_data);
 
+    app.pace();
     app.m_input.beginFrame();
     app.m_frame_hooks.run(); // e.g. AssetLibrary::update(): before frame() draws anything
     if (app.m_frame) {
@@ -126,6 +128,7 @@ void Context::frameCallback(void* user_data) {
 
 void Context::eventCallback(const sapp_event* event, void* user_data) {
     Context& app = *static_cast<Context*>(user_data);
+    app.keepAwake(); // any event, even one ImGui consumes, is activity for Config::pacing
 
     // ImGui-consumed events (a click on the debug panel, etc.) never reach InputState.
     if (app.m_debug_ui && app.m_debug_ui->handleEvent(*event)) {
@@ -201,6 +204,25 @@ void Context::runLoop(Callback init, Callback frame, Callback cleanup) {
     desc.vulkan_host_image_copy = true; // used only if the driver has it (gpu::ResourceAllocator)
 
     sapp_run(&desc);
+}
+
+void Context::keepAwake() {
+    m_last_activity = std::chrono::steady_clock::now();
+}
+
+void Context::pace() {
+    using clock = std::chrono::steady_clock;
+    const FramePacing& pacing = m_config.pacing;
+    const clock::time_point now = clock::now();
+    const bool idle = pacing.idle_fps > 0.0f && now - m_last_activity > std::chrono::duration<float>(pacing.idle_after_seconds);
+    const float fps = idle ? pacing.idle_fps : pacing.active_fps;
+    if (fps > 0.0f) {
+        const auto due = m_last_frame + std::chrono::duration_cast<clock::duration>(std::chrono::duration<float>(1.0f / fps));
+        if (now < due) {
+            std::this_thread::sleep_until(due);
+        }
+    }
+    m_last_frame = clock::now();
 }
 
 void Context::quit() {

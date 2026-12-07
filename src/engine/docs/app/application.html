@@ -42,6 +42,7 @@
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
   <a href="../assets/gltf.html">glTF loader</a>
   <a href="../assets/image.html">image loader</a>
+  <a href="../assets/ktx2.html">KTX2 format</a>
 
   <h4>app</h4>
   <a class="here" href="application.html">Application</a>
@@ -147,10 +148,12 @@ class Context {
         bool resizable = true;   // false: fixed at width x height (X11)
         GpuLimits gpu = {};      // sokol resource pools, plus upload_staging_mb
         bool vsync = true;       // GAMEENGINE_VSYNC=0/1 overrides
+        FramePacing pacing = {}; // {active_fps, idle_fps, idle_after_seconds}; all 0: every vsync
         bool vulkan_validation;  // on only in GAMEENGINE_DEBUG builds; GAMEENGINE_VK_VALIDATION=0/1 overrides
     };
 
     void quit();                       // the current frame still finishes
+    void keepAwake();                  // activity for Config::pacing, like an input event
     InputState&amp; input();
     DebugUI&amp; debugUI();                // valid from the State's constructor on
     int argc() const;  char** argv() const;
@@ -202,6 +205,16 @@ class Context {
   <li><strong><code>vsync = false</code></strong> presents immediately. For benchmarks: with vsync on,
     every frame takes the display&rsquo;s refresh interval, so nothing shorter can be
     measured. <code>GAMEENGINE_VSYNC=0</code> does the same without a rebuild.</li>
+  <li id="pacing"><strong>Frame pacing, for tools.</strong> A game draws every vsync; a tool window
+    that mostly sits still shouldn&rsquo;t keep the GPU busy at the display&rsquo;s refresh rate (the
+    cooker did, at 160&nbsp;Hz). <code>Config::pacing</code> caps <code>frame()</code> at
+    <code>active_fps</code> and drops to <code>idle_fps</code> once nothing has happened for
+    <code>idle_after_seconds</code>. &ldquo;Happened&rdquo; is any sokol event (mouse move, key,
+    resize, even one ImGui consumes) or a <code>keepAwake()</code> call &mdash; call that each frame
+    while a background job reports progress. The wait is a <code>sleep_until</code> at the start of
+    the frame callback; sokol_app has no wait-for-event, so input that arrives while idle is seen
+    up to 1/<code>idle_fps</code> late (50&nbsp;ms at 20). The first <code>idle_after_seconds</code>
+    of a run count as active. Defaults are all 0: no pacing, as before.</li>
   <li>Input events are translated into <a href="input_state.html">InputState</a> before
     <code>frame()</code>; ImGui-consumed events never reach it. The State has no raw-event
     hook yet.</li>

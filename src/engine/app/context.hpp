@@ -10,6 +10,7 @@
 #endif
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -42,6 +43,18 @@ class Context {
                 int upload_staging_mb = 64;
         };
 
+        // How often frames run, for tools and editors that mostly sit still. The default (both
+        // 0) is every vsync, as games want. Otherwise frame() runs at most `active_fps` times a
+        // second, dropping to `idle_fps` once nothing has happened -- no input event, no
+        // keepAwake() -- for `idle_after_seconds`. The wait is a sleep before the frame, so
+        // input that arrives while idle is handled up to 1/idle_fps late. See
+        // src/engine/docs/app/application.html#pacing.
+        struct FramePacing {
+                float active_fps = 0.0f; // 0: no cap
+                float idle_fps = 0.0f;   // 0: never idle
+                float idle_after_seconds = 0.5f;
+        };
+
         struct Config {
                 int width = 1280;
                 int height = 720;
@@ -55,6 +68,7 @@ class Context {
                 // false presents immediately (tearing) -- for benchmarks, where vsync would
                 // cap every frame at the display's refresh. GAMEENGINE_VSYNC=0/1 overrides.
                 bool vsync = true;
+                FramePacing pacing = {};
                 // Vulkan only: load VK_LAYER_KHRONOS_validation. Several times slower per
                 // frame and per upload, so it defaults on only in GAMEENGINE_DEBUG (-O0)
                 // builds; GAMEENGINE_VK_VALIDATION=0/1 overrides. Warns and continues when
@@ -75,6 +89,10 @@ class Context {
 
         // Asks for a clean shutdown; the current frame still finishes.
         void quit();
+
+        // Counts as activity for Config::pacing: call it every frame while something changes
+        // on screen without input (a background job's progress, an animation).
+        void keepAwake();
 
         InputState& input() { return m_input; }
 
@@ -112,9 +130,7 @@ class Context {
         template <typename F, typename... Args>
         void addWorker(F&& work, Args&&... args) {
             using UserData = typename detail::WorkerCallableTraits<std::decay_t<F>>::UserData;
-            m_workers.push_back(std::make_unique<Worker<UserData>>(
-                *this, std::function<void(Context&, UserData&)>(std::forward<F>(work)), UserData(std::forward<Args>(args)...)
-            ));
+            m_workers.push_back(std::make_unique<Worker<UserData>>(*this, std::function<void(Context&, UserData&)>(std::forward<F>(work)), UserData(std::forward<Args>(args)...)));
         }
 
         // A worker's loop should poll this and exit when it returns true.
@@ -154,6 +170,12 @@ class Context {
 
         std::vector<std::unique_ptr<WorkerBase>> m_workers;
         std::atomic<bool> m_workers_should_stop{false};
+
+        // Config::pacing: when the last frame started, when something last happened.
+        std::chrono::steady_clock::time_point m_last_frame{};
+        std::chrono::steady_clock::time_point m_last_activity = std::chrono::steady_clock::now();
+        // Sleeps until the next frame is due under Config::pacing.
+        void pace();
 };
 
 } // namespace app

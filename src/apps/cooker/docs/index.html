@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cooker — Documentation</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="index.html">Cook<span>er</span></a>
+  <span class="tag">app · src/apps/cooker</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is for</a>
+  <a href="#window">The window</a>
+  <a href="#code">The code</a>
+  <a href="#deps">Dependencies</a>
+  <a href="#next">What comes next</a>
+</nav>
+
+<main>
+
+<h1>Cooker</h1>
+<p class="lede">
+  An application node built on the engine: it turns source assets into cooked ones. Textures
+  first &mdash; PNG/JPEG/TGA/BMP into GPU block-compressed KTX2 with pre-built mips, so the game
+  loads them with no decode and a quarter of the memory. <strong>Today it is a skeleton:</strong>
+  the window, the panels and the preview renderer are wired, and nothing cooks yet.
+</p>
+
+<h2 id="what">What it is for</h2>
+
+<p>
+  A source image (a PNG) is lossless and small on disk, but the engine has to decode it, build
+  its mips and upload raw RGBA8 on every load. A cooked texture is the GPU's own format,
+  BC7/BC5/BC4, with every mip already built: loading it is a read and a copy. Block compression
+  is slow to encode well (tens of milliseconds to seconds per texture), so it happens here,
+  ahead of time, once per source file and setting. Sources stay the source of truth; cooked
+  files are build output.
+</p>
+
+<h2 id="window">The window</h2>
+
+<pre><code>+------------+---------------------------+------------+
+| Assets     |  Preview                  | Settings   |
+|  res/      |  +---------+ +---------+  |  format    |
+|   wood.png |  | source  | | cooked  |  |  [BC7   v] |
+|   rock.png |  |         | |         |  |  quality   |
+|   ...      |  +---------+ +---------+  |  [normal v]|
+|            |  difference: --           |  [Cook]    |
++------------+---------------------------+------------+
+| Log                                                  |
++------------------------------------------------------+</code></pre>
+
+<table>
+  <tr><th>Panel</th><th>Now</th><th>Later</th></tr>
+  <tr><td>Assets (<code>gui::AssetBrowser</code>)</td><td>Lists every source image under <code>--root</code>, recursively, skipping hidden directories; click to select.</td><td>Cooked / stale / failed state per file.</td></tr>
+  <tr><td>Preview (<code>gui::PreviewPanel</code>)</td><td>Two labelled frames and an empty difference line.</td><td>The source and the cooked texture side by side, a difference view and an error metric.</td></tr>
+  <tr><td>Settings (<code>gui::SettingsPanel</code>)</td><td>Format (BC7, BC5, BC4, RGBA8) and quality (fast, normal, high) combos and a Cook button, all disabled.</td><td>Edits the selected texture's settings; Cook cooks it.</td></tr>
+  <tr><td>Log (<code>gui::LogPanel</code>)</td><td>The cooker's own messages. Engine <code>RLOG</code> lines still go to stdout only: rlog has no sink to hook.</td><td>Cook results and errors.</td></tr>
+</table>
+
+<p>
+  The layout is a fixed split recomputed from the window size every frame
+  (<code>gui::computeLayout</code>); panels are ImGui windows pinned to their rectangles, so
+  nothing needs ImGui's docking branch.
+</p>
+
+<pre><code>./run cooker [--root &lt;dir&gt;]   # browse the images under &lt;dir&gt; (default: the current directory)
+./run cooker --frames 60      # quit after 60 frames: ./check gpu's smoke test, normal and ASan</code></pre>
+
+<h2 id="code">The code</h2>
+
+<p>
+  <code>cooker::Cooker</code> is an engine <code>app::AppState</code>, run by
+  <code>app::Application&lt;Cooker&gt;</code>. It owns an <code>assets::AssetLibrary</code> on the
+  frame hooks (for the preview's source images), the cook settings, the four panels, a
+  <code>preview::PreviewRenderer</code> and a <code>graphics::Presenter</code>. Each frame:
+</p>
+
+<pre><code>m_presenter.present(m_renderer, [&amp;]() {
+    context.debugUI().draw(context.width(), context.height(), sapp_frame_duration(), sapp_dpi_scale(), [&amp;]() {
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const gui::Layout layout = gui::computeLayout(display.x, display.y);
+
+        if (m_browser.draw(layout.browser)) {
+            m_log.add(gui::LogPanel::Level::Info, "selected %s", m_browser.selected()-&gt;string().c_str());
+        }
+        const auto selected = m_browser.selected();
+        m_preview_panel.draw(layout.preview, selected);
+        m_settings_panel.draw(layout.settings, selected, m_settings);
+        m_log.draw(layout.log);
+    });
+});</code></pre>
+
+<p>
+  <code>preview::PreviewRenderer</code> satisfies <code>graphics::Renderer</code>; today it only
+  clears to the background colour (the shape of the engine's <code>ClearRenderer</code>). It is
+  the cooker's own type because it will grow cooker-only passes: the two textures drawn into the
+  preview rectangle and a difference image. The whole window is ImGui through the engine's
+  <code>app::DebugUI</code>, kept visible.
+</p>
+
+<h2 id="deps">Dependencies</h2>
+
+<pre><code>static constexpr std::array&lt;std::string_view, 1&gt; nodes = {"engine"};
+static constexpr std::array&lt;std::string_view, 3&gt; externals = {"sokol", "imgui", "devtools"};</code></pre>
+
+<p>
+  The recipe calls the engine's <code>Exports::use(group)</code> (the engine's include view,
+  externals, defines and links), adds its own view (<code>&lt;apps/cooker/...&gt;</code>) and links the
+  engine's objects into <code>.build/bin/apps/cooker</code>. The engine never sees this node: see
+  the <a href="../../../../docs/index.html#rule">dependency rule</a>. Run-time pieces of cooking
+  (the KTX2 loader, the cooked format) go in the engine; everything that only produces cooked
+  files stays here.
+</p>
+
+<h2 id="next">What comes next</h2>
+
+<ul>
+  <li>An encoder (BC7/BC5/BC4) and a KTX2 writer, as new externals declared by this node.</li>
+  <li>A cook cache keyed by source hash + <code>CookSettings</code> + encoder version.</li>
+  <li>The engine side: a <code>.ktx2</code> loader, so cooked textures load without this app.</li>
+  <li>The preview: source vs. cooked and a difference image.</li>
+  <li>A <code>--headless</code> mode that cooks everything, for builds and <code>./check</code>.</li>
+</ul>
+
+<footer>Source: <code>src/apps/cooker/</code></footer>
+</main>
+</div>
+</body>
+</html>

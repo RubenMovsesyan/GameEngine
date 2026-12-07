@@ -5,7 +5,8 @@
 #                        asset_test again under ASan + UBSan and under ThreadSanitizer (no window;
 #                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
 #                        allocator)
-#   ./check gpu          + render_test (image vs. golden) and asset_stress, normal and ASan, and
+#   ./check gpu          + render_test (image vs. golden), asset_stress and the apps (each opens,
+#                        draws and quits: cooker), normal and ASan, and
 #                        asset_stress --churn under the Vulkan validation layer (fails on any
 #                        validation or synchronization message: a GPU resource freed too early)
 #   ./check perf --save  keep the current build as the perf reference (.perf/, not in git):
@@ -124,6 +125,10 @@ gpu() {
 	step "asset_stress (ASan + UBSan)"
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2 --threading own
+	# The apps: each opens its window, draws, and quits cleanly.
+	step "apps: cooker (60 frames), normal and ASan + UBSan"
+	run .build/bin/apps/cooker --root src/engine/sandbox --frames 60
+	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root src/engine/sandbox --frames 60
 	# Evict and reload while drawing: catches GPU memory freed or reused while a frame still uses it.
 	step "asset_stress --churn (validation layer + sync validation)"
 	validated_run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 1 --churn 300

@@ -1,6 +1,7 @@
 #include "buildcpp/build.hpp"
 #include "buildcpp/cuda.hpp"
 #include "src/engine/build_recipe.hpp"
+#include "src/apps/cooker/build_recipe.hpp"
 
 #include <cstdlib>
 #include <map>
@@ -86,6 +87,9 @@ int main(int argc, char** argv) {
 	    }
 	    exe.depends_on(main_object);
 	}
+
+	// Applications (src/apps/<name>): each its own component, built on the engine's exports.
+	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine_build, .binary = std::filesystem::absolute(build.buildDir() / "bin" / "apps" / "cooker")}});
 
 	build.build();
 

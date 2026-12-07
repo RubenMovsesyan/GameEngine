@@ -18,7 +18,8 @@ check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
 src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
-  apps/<name>/ application nodes, each built on the engine
+  apps/<name>/ application nodes, each built on the engine:
+    cooker/    turns source assets into cooked ones (src/apps/cooker/AGENTS.md). Skeleton.
   libs/<name>/ (none yet) code shared by several apps that isn't engine code
 ```
 
@@ -45,6 +46,9 @@ apps/*  ──►  libs/*  ──►  engine  ──►  external/*
   `nodes` / `externals` lists and the rules above; it also catches an app including an external
   it didn't declare, which the build can't (a node using the engine gets the engine's external
   include paths). Keep those two lists literal: the checker parses them.
+- **Adding an app:** `src/apps/<name>/` with a `build_recipe.hpp` (copy the cooker's), an
+  `AGENTS.md`, a `docs/index.html`; register the component in `build.cpp`, link the docs from
+  the hub, and add a smoke run to `./check gpu`.
 - **A node that uses the engine** calls the engine recipe's `Exports::use(group)` on its own
   build group (the engine's view, externals, defines, links), adds its own view with
   `gameengine::nodeIncludeView(component, "apps/<name>")`, and links `Exports::objects`.

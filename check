@@ -1,9 +1,10 @@
 #!/bin/sh
 # One command that says whether a change still works, and whether it got faster or slower.
 #
-#   ./check              build, asset_test, and asset_test again under ASan + UBSan and under
-#                        ThreadSanitizer (no window; TSan can't run the GPU tests: NVIDIA's
-#                        driver threads crash inside its allocator)
+#   ./check              the node dependency check (tools/check_deps.py), build, asset_test, and
+#                        asset_test again under ASan + UBSan and under ThreadSanitizer (no window;
+#                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
+#                        allocator)
 #   ./check gpu          + render_test (image vs. golden) and asset_stress, normal and ASan, and
 #                        asset_stress --churn under the Vulkan validation layer (fails on any
 #                        validation or synchronization message: a GPU resource freed too early)
@@ -83,7 +84,16 @@ build_all() {
 	GAMEENGINE_SANITIZE=thread ./build -j "$JOBS"
 }
 
+# The node dependency rule (AGENTS.md): every include declared, the engine depends on no node.
+# The self-test first, so a checker that has stopped catching anything fails too.
+deps() {
+	step "node dependencies (tools/check_deps.py)"
+	run python3 tools/check_deps.py --self-test
+	run python3 tools/check_deps.py
+}
+
 quick() {
+	deps
 	build_all
 	step "asset_test"
 	run "$BIN/asset_test"

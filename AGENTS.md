@@ -12,7 +12,8 @@ buildcpp/      git submodule, the build system (build.hpp)
 external/      third-party dependencies, one submodule per directory (see external/AGENTS.md)
 docs/          the hub: index.html (links every node's docs) + style.css, shared by every page
 roadmap/       scratch backlog of planned work, pre project-management-system
-tools/         helper scripts (perf_compare.py, used by ./check perf)
+tools/         helper scripts (check_deps.py: the dependency rule, run by ./check;
+               perf_compare.py, used by ./check perf)
 check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
 src/
@@ -37,6 +38,16 @@ apps/*  ──►  libs/*  ──►  engine  ──►  external/*
 - **When an app needs something the engine should have** (a file format's reader, a GPU
   helper), add it to the engine, generic and documented, and use it from the app. Never the
   other way round, and never a copy.
+- **Enforced twice.** The build gives each node an include view
+  (`.build/<component>/views/<node>/<node> -> src/<node>`) instead of `src/`, plus the views of
+  the nodes it uses, so an undeclared node include doesn't compile. `tools/check_deps.py`, the
+  first step of `./check`, checks every include (relative ones too) against the recipe's
+  `nodes` / `externals` lists and the rules above; it also catches an app including an external
+  it didn't declare, which the build can't (a node using the engine gets the engine's external
+  include paths). Keep those two lists literal: the checker parses them.
+- **A node that uses the engine** calls the engine recipe's `Exports::use(group)` on its own
+  build group (the engine's view, externals, defines, links), adds its own view with
+  `gameengine::nodeIncludeView(component, "apps/<name>")`, and links `Exports::objects`.
 - Namespaces are per module (`gpu::`, `assets::`, `cooker::`), not per node.
 
 ## Building
@@ -61,7 +72,7 @@ mirror source paths into `.build/`.
 ## Checking a change
 
 ```sh
-./check               # build + ASan + TSan builds, asset_test in all three (no window, seconds)
+./check               # dependency check, build + ASan + TSan builds, asset_test in all three (no window, seconds)
 ./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
                       #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
 ./check perf --save   # before a change: keep this build as the perf reference (.perf/)

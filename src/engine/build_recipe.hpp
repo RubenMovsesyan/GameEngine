@@ -2,12 +2,42 @@
 
 // Include the caller's buildcpp/cuda.hpp before this recipe. A recipe must not
 // pull in its own nested copy of buildcpp.
+#include <array>
 #include <cstdlib>
+#include <functional>
+#include <string_view>
 #include <vector>
 
 namespace gameengine {
+
+// A node's include view: <build>/views/<node>/<node> -> <source>/src/<node>, one symlink. A group
+// that adds the view's root to its include path can write #include <node/...> and nothing else
+// under src/ -- that is how a node only sees itself and the nodes it declares (AGENTS.md, "The
+// dependency rule"). Returns the root to add.
+inline std::filesystem::path nodeIncludeView(const Component& component, std::string_view node) {
+    const std::filesystem::path root = component.buildDir() / "views" / node;
+    const std::filesystem::path link = root / node;
+    const std::filesystem::path target = std::filesystem::absolute(component.sourceRoot() / "src" / node);
+    std::error_code error;
+    if (!std::filesystem::is_symlink(link, error) || std::filesystem::read_symlink(link, error) != target) {
+        std::filesystem::create_directories(link.parent_path());
+        std::filesystem::remove(link, error);
+        std::filesystem::create_directory_symlink(target, link);
+    }
+    return root;
+}
+
 struct GameEngine {
         static constexpr std::string_view id = "gameengine";
+
+        // What this node may use (tools/check_deps.py reads these two lists; keep them literal).
+        // nodes: other src/ nodes -- none, the engine depends on no node. externals: include
+        // directories under external/ that engine code may #include from.
+        static constexpr std::array<std::string_view, 0> nodes = {};
+        static constexpr std::array<std::string_view, 8> externals = {
+            "sokol", "sokol/util", "imgui", "devtools", "Eigen", "cgltf", "stb",
+            "VulkanMemoryAllocator/include", // gpu::ResourceAllocator; Vulkan builds only
+        };
 
         // Backend per platform: Metal on macOS, Vulkan on Linux. src/engine/gpu/sokol.cpp turns the
         // GAMEENGINE_METAL define into SOKOL_METAL (Vulkan otherwise); Vulkan-only engine code
@@ -30,46 +60,69 @@ struct GameEngine {
         struct Exports {
                 BuildGroup& group;
                 std::vector<std::reference_wrapper<Task>> objects;
+                // Gives another group what code using the engine needs: the engine's include view
+                // (<engine/...>), its externals' include paths, its defines and flags, and its
+                // links. A node that depends on the engine calls this on its own group, then
+                // links `objects` into its binaries.
+                std::function<void(BuildGroup&)> use;
         };
+
+        // Everything a group compiling or linking against engine headers needs (Exports::use).
+        static void usage(BuildGroup& group, const Component& component, const Options& options) {
+            group.addCompileFlag("-std=c++23");
+            if (options.optimize) {
+                group.addCompileFlag("-O2");
+            } else {
+                group.addCompileFlag("-DGAMEENGINE_VK_VALIDATION_DEFAULT");
+            }
+            group.addCompileFlag("-g");
+            if (!options.sanitize.empty()) {
+                for (const std::string& flag : {options.sanitize, std::string("-fno-omit-frame-pointer")}) {
+                    group.addCompileFlag(flag);
+                    group.addLinkFlag(flag);
+                }
+            }
+            group.addLinkFlag("-std=c++23");
+
+            group.addInclude(Include<Direct>(nodeIncludeView(component, "engine"))); // <engine/...>
+            for (std::string_view external : externals) {
+                if (metal && external.starts_with("VulkanMemoryAllocator")) {
+                    continue;
+                }
+                group.addInclude(Include<Direct>(component.source(std::filesystem::path("external") / external)));
+            }
+            group.addLink(Link<Dependency>("pthread"));
+
+#if defined(__APPLE__)
+            group.addCompileFlag("-DGAMEENGINE_METAL");
+            // Only sokol_metal.mm is Objective-C++; clang ignores ARC for the C++ TUs.
+            group.addCompileFlag("-fobjc-arc");
+            group.addLink(Link<Framework>("Metal"));
+            group.addLink(Link<Framework>("MetalKit"));
+            group.addLink(Link<Framework>("QuartzCore"));
+            group.addLink(Link<Framework>("Cocoa"));
+#else
+            group.addLink(Link<Dependency>("vulkan"));
+            // sokol_app on Linux: X11 windowing plus dlopen for the Vulkan loader.
+            group.addLink(Link<Dependency>("X11"));
+            group.addLink(Link<Dependency>("Xi"));
+            group.addLink(Link<Dependency>("Xcursor"));
+            group.addLink(Link<Dependency>("dl"));
+            group.addLink(Link<Dependency>("m"));
+#endif
+            if (!metal && options.cuda) {
+                group.addCompileFlag("-DGAMEENGINE_CUDA");
+                options.cuda->configureDriver(group);
+            }
+        }
 
         static Exports configure(Component& component, const Options& options) {
             std::filesystem::create_directories(component.buildDir() / "shaders");
             BuildGroup& engine = component.addGroup();
-            engine.addCompileFlag("-std=c++23");
-            if (options.optimize) {
-                engine.addCompileFlag("-O2");
-            } else {
-                engine.addCompileFlag("-DGAMEENGINE_VK_VALIDATION_DEFAULT");
-            }
-            engine.addCompileFlag("-g");
-            if (!options.sanitize.empty()) {
-                for (const std::string& flag : {options.sanitize, std::string("-fno-omit-frame-pointer")}) {
-                    engine.addCompileFlag(flag);
-                    engine.addLinkFlag(flag);
-                }
-            }
-            engine.addLinkFlag("-std=c++23");
-
-            engine.addInclude(Include<Direct>(component.source("external/sokol")));
-            engine.addInclude(Include<Direct>(component.source("external/sokol/util")));
-            engine.addInclude(Include<Direct>(component.source("external/imgui")));
-            engine.addInclude(Include<Direct>(component.source("external/devtools")));
-            engine.addInclude(Include<Direct>(component.source("external/Eigen")));
-            engine.addInclude(Include<Direct>(component.source("external/cgltf")));
-            engine.addInclude(Include<Direct>(component.source("external/stb")));
-            engine.addInclude(Include<Direct>(component.source("src"))); // <engine/...>
-            engine.addInclude(Include<Direct>(component.buildDir() / "shaders"));
-
-            engine.addLink(Link<Dependency>("pthread"));
+            usage(engine, component, options);
+            engine.addInclude(Include<Direct>(component.buildDir() / "shaders")); // engine.glsl.h, engine TUs only
 
 #if defined(__APPLE__)
-            engine.addCompileFlag("-DGAMEENGINE_METAL");
-            // Only sokol_metal.mm is Objective-C++; clang ignores ARC for the C++ TUs.
-            engine.addCompileFlag("-fobjc-arc");
-            engine.addLink(Link<Framework>("Metal"));
-            engine.addLink(Link<Framework>("MetalKit"));
-            engine.addLink(Link<Framework>("QuartzCore"));
-            engine.addLink(Link<Framework>("Cocoa"));
 #if defined(__aarch64__)
             const std::string shdc_platform = "osx_arm64";
 #else
@@ -77,23 +130,10 @@ struct GameEngine {
 #endif
             const std::string shader_lang = "metal_macos";
 #else
-            engine.addLink(Link<Dependency>("vulkan"));
-            engine.addInclude(Include<Direct>(component.source("external/VulkanMemoryAllocator/include"))); // gpu::ResourceAllocator
-
-            // sokol_app on Linux: X11 windowing plus dlopen for the Vulkan loader.
-            engine.addLink(Link<Dependency>("X11"));
-            engine.addLink(Link<Dependency>("Xi"));
-            engine.addLink(Link<Dependency>("Xcursor"));
-            engine.addLink(Link<Dependency>("dl"));
-            engine.addLink(Link<Dependency>("m"));
             const std::string shdc_platform = "linux";
             const std::string shader_lang = "spirv_vk";
 #endif
 
-            if (!metal && options.cuda) {
-                engine.addCompileFlag("-DGAMEENGINE_CUDA");
-                options.cuda->configureDriver(engine);
-            }
             const std::string shader_source = component.source("src/engine/graphics/shaders/engine.glsl").string();
             const std::string shader_header = (component.buildDir() / "shaders/engine.glsl.h").string();
 
@@ -183,7 +223,7 @@ struct GameEngine {
                 engine_objects.push_back(task);
             }
 
-            return {engine, std::move(engine_objects)};
+            return {engine, std::move(engine_objects), [&component, options](BuildGroup& group) { usage(group, component, options); }};
         }
 };
 static_assert(BuildRecipe<GameEngine>);

@@ -20,6 +20,7 @@
   <h4>this page</h4>
   <a href="#nodes">Nodes</a>
   <a href="#rule">The dependency rule</a>
+  <a href="#enforced">How it is enforced</a>
 </nav>
 
 <main>
@@ -57,7 +58,31 @@
     <code>#include &lt;apps/cooker/...&gt;</code>. So every include says which node it reaches into.</li>
 </ul>
 
-<footer>Source: <code>build.cpp</code>, <code>src/*/build_recipe.hpp</code></footer>
+<h2 id="enforced">How it is enforced</h2>
+
+<table>
+  <tr><th>Layer</th><th>What it catches</th></tr>
+  <tr><td><code>AGENTS.md</code> (repo root and each node)</td><td>Guidance: the rule, and each node's purpose and what it may use.</td></tr>
+  <tr><td>Include views (the build)</td><td>A node's group never has <code>src/</code> on its include path. It gets <code>.build/&lt;component&gt;/views/&lt;node&gt;/</code>, a directory holding one symlink, <code>&lt;node&gt; &rarr; src/&lt;node&gt;</code>, plus the views of the nodes it uses (via the engine recipe's <code>Exports::use</code>). The engine has no other view, so an engine file including <code>&lt;apps/...&gt;</code> doesn't compile.</td></tr>
+  <tr><td><code>tools/check_deps.py</code> (first step of <code>./check</code>)</td><td>Every <code>#include</code> in every node, relative <code>../</code> paths included, must resolve to the node itself, a node it declares, an <code>external/</code> directory it declares, or nothing in the repository (system and generated headers). Also: the engine declares no nodes, nothing declares an app, every file under <code>src/</code> belongs to a node, a recipe's <code>src/</code> paths stay inside its node. Prints <code>file:line: engine -&gt; apps/cooker (...)</code> and fails. It runs a self-test with planted violations first, so a checker that stopped catching anything fails too.</td></tr>
+</table>
+
+<p>
+  The build catches node edges but not externals: a node that uses the engine also gets the
+  engine's external include paths (engine headers include sokol, Eigen, &hellip;), so an app could
+  include <code>&lt;stb_image.h&gt;</code> and still compile. <code>check_deps.py</code> catches
+  that: an app includes only the externals it declares itself.
+</p>
+
+<p>What a recipe declares (the checker parses these two literal lists; the build uses <code>externals</code> for include paths):</p>
+
+<pre><code>static constexpr std::array&lt;std::string_view, 0&gt; nodes = {};
+static constexpr std::array&lt;std::string_view, 8&gt; externals = {
+    "sokol", "sokol/util", "imgui", "devtools", "Eigen", "cgltf", "stb",
+    "VulkanMemoryAllocator/include", // gpu::ResourceAllocator; Vulkan builds only
+};</code></pre>
+
+<footer>Source: <code>build.cpp</code>, <code>src/*/build_recipe.hpp</code>, <code>tools/check_deps.py</code></footer>
 </main>
 </div>
 </body>

@@ -9,9 +9,11 @@ engine itself.
 `src/apps/` or `src/libs/`. Something an application and the engine both need (a file format's
 definitions, say) belongs in the engine, and the application uses it from there.
 
-Paths below are relative to `src/engine/` unless they start with `external/`, `docs/`,
-`roadmap/`, `tools/` or name a root script (`./build`, `./run`, `./check`).
-Includes name the node: `#include <engine/gpu/handle.hpp>`.
+Paths below are relative to `src/engine/` unless they start with `external/`, `roadmap/`,
+`tools/` or name a root script (`./build`, `./run`, `./check`).
+Includes name the node: `#include <engine/gpu/handle.hpp>`. The externals engine code may include
+are the `externals` list in `build_recipe.hpp` (the build's include paths come from it, and
+`tools/check_deps.py` holds every include to it); `nodes` stays empty.
 
 ## Layout
 

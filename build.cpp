@@ -1,4 +1,8 @@
+#if __has_include(<buildcpp/build.hpp>)
+#include <buildcpp/build.hpp>
+#else
 #include "buildcpp/build.hpp"
+#endif
 
 #include <cstdlib>
 #include <map>
@@ -8,6 +12,8 @@
 const std::string BUILD_DIR = ".build";
 
 int main(int argc, char** argv) {
+	const char* tools = std::getenv("PHYSICS_CPP_TOOLS");
+	const std::string devtools = tools ? std::string(tools) + "/devtools" : "external/devtools";
 	initLog(4096);
 	Build build(BUILD_DIR, "clang++", argc, argv);
 
@@ -23,7 +29,7 @@ int main(int argc, char** argv) {
 	engine.addInclude(Include<Direct>("external/sokol"));
 	engine.addInclude(Include<Direct>("external/sokol/util"));
 	engine.addInclude(Include<Direct>("external/imgui"));
-	engine.addInclude(Include<Direct>("external/devtools"));
+	engine.addInclude(Include<Direct>(devtools));
 	engine.addInclude(Include<Direct>("external/Eigen"));
 	engine.addInclude(Include<Direct>("external/cgltf"));
 	engine.addInclude(Include<Direct>("external/stb"));
@@ -82,7 +88,7 @@ int main(int argc, char** argv) {
 	                           std::filesystem::last_write_time(cuda_src) > std::filesystem::last_write_time(cuda_ptx);
 	        if (stale) {
 	            cuda_ptx_task[sandbox_dir] = &engine.addTask(Output(Command({cuda_dir + "/bin/nvcc", "--ptx", "-arch=sm_89",
-	                                                                         "-O3", "-Iexternal/devtools", cuda_src, "-o",
+	                                                                         "-O3", "-I" + devtools, cuda_src, "-o",
 	                                                                         cuda_ptx})));
 	        }
 	    }

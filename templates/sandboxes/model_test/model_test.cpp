@@ -11,8 +11,10 @@
 #include <engine/graphics/presenter.hpp>
 #include <engine/assets/asset_library.hpp>
 #include <engine/assets/loaders/defaults.hpp>
+#include <engine/config/project.hpp>
 #include <engine/scene/draw.hpp>
 #include <engine/scene/model.hpp>
+#include <idl/engine.hpp>
 
 #include <imgui.h>
 
@@ -49,7 +51,7 @@ struct Sandbox {
 
         // Loaded once, shared: the grid and the standalone copy both draw this one Model.
         // update() runs by itself at the start of every frame (Context::frameHooks()).
-        assets::AssetLibrary assets; // hot reload on: save the .glb again and it updates live
+        assets::AssetLibrary assets; // configured by sandbox.yaml's assets: (hot reload on: save the .glb again and it updates live)
         assets::AssetHandle<scene::Model> model;
         assets::AssetHandle<std::vector<graphics::primitives::scene::Light>> light_set;
         u32 model_version = 0; // what the grid was built from; changes on reload
@@ -108,7 +110,7 @@ void parseCli(app::Context& app, Sandbox& sandbox) {
     sandbox.model_path = *model_arg;
 }
 
-Sandbox::Sandbox(app::Context& app) : assets(app.frameHooks(), {.hot_reload = true}) {
+Sandbox::Sandbox(app::Context& app) : assets(app.frameHooks(), assets::libraryConfig(app.project().section<engine::Assets>("assets"))) {
     Sandbox& sandbox = *this;
     parseCli(app, sandbox);
 

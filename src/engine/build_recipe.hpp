@@ -3,6 +3,7 @@
 // Include the caller's buildcpp/build.hpp and buildcpp/cuda.hpp before this recipe. A recipe
 // must not pull in its own nested copy of buildcpp. The caller registers the libraries first
 // (gameengine::libraries(), recipes/libraries.hpp) and passes them in Options.
+#include "../../recipes/idl.hpp"
 #include "../../recipes/libraries.hpp"
 
 #include <array>
@@ -86,6 +87,7 @@ struct GameEngine {
             }
 
             group.addInclude(Include<Direct>(nodeIncludeView(component, "engine"))); // <engine/...>
+            group.addInclude(Include<Direct>(component.buildDir() / "idl")); // <idl/engine.hpp>, generated from engine.idl
             options.libraries->use(group, externals);
             group.addLink(Link<Dependency>("pthread"));
 
@@ -149,6 +151,7 @@ struct GameEngine {
 
             std::vector<std::string> engine_sources = {
                 "src/engine/config/document.cpp",
+                "src/engine/config/project.cpp",
 
                 "src/engine/gpu/handle.cpp",
 
@@ -204,7 +207,17 @@ struct GameEngine {
                 });
             }
 
+            // The engine's config sections (config/schema/engine.idl) into C++, before anything
+            // compiles: <idl/engine.hpp>, for the engine and everything using it.
+            const IdlOutputs schemas = idl(component, engine, {
+                .engine = component.source("."),
+                .schemas = {component.source("src/engine/config/schema/engine.idl")},
+            });
+
             std::vector<std::reference_wrapper<Task>> engine_objects;
+            for (Task* object : schemas.objects) {
+                engine_objects.push_back(*object);
+            }
             for (const auto& source : engine_sources) {
                 Task& task = engine.addTask(Output(Object(component.source(source))));
                 // Every TU that includes the generated engine.glsl.h must rebuild when a shader changes.

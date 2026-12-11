@@ -99,6 +99,7 @@ struct Document::State {
         ryml::EventHandlerTree handler{callbacks()};
         ryml::Parser parser{&handler, ryml::ParserOptions().locations(true)};
         ryml::Tree tree{callbacks()};
+        bool positions = true;
 };
 
 Document::Document(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -106,21 +107,23 @@ Document::Document(Document&&) noexcept = default;
 Document& Document::operator=(Document&&) noexcept = default;
 Document::~Document() = default;
 
-Document Document::parse(std::string file, std::string_view text, Errors& errors) {
+Document Document::parse(std::string file, std::string_view text, Errors& errors, bool positions) {
     auto state = std::make_unique<State>();
     state->file = std::move(file);
+    state->positions = positions;
     state->text.assign(text);
     try {
         ryml::parse_in_place(&state->parser, ryml::to_csubstr(state->file), ryml::to_substr(state->text), &state->tree);
     } catch (const SyntaxError& error) {
-        errors.add({state->file, error.location.line, error.location.column, "", "YAML syntax: " + error.message});
+        const Location at = positions ? error.location : Location{};
+        errors.add({state->file, at.line, at.column, "", "YAML syntax: " + error.message});
         state->tree.clear();
         state->tree.clear_arena();
     }
     // An empty text (or one only of comments) parses to a root with no type: read it as an
     // empty map, so every key keeps its default.
     if (state->tree.empty() || state->tree.crootref().type() == ryml::NOTYPE) {
-        state->tree.rootref() |= ryml::MAP;
+        state->tree.rootref().set_map();
     }
     return Document(std::move(state));
 }
@@ -141,7 +144,7 @@ const std::string& Document::file() const { return state_->file; }
 ryml::ConstNodeRef Document::root() const { return state_->tree.crootref(); }
 
 Location Document::location(ryml::ConstNodeRef node) const {
-    if (node.invalid() || state_->text.empty()) {
+    if (node.invalid() || state_->text.empty() || !state_->positions) {
         return {};
     }
     return fromRyml(node.location(state_->parser));

@@ -1,0 +1,38 @@
+// The engine's sections of a project file (config::Project). Compiled into C++ by the engine's
+// build (tools/idl/gen_cpp.py -> <idl/engine.hpp>); every program using the engine gets these
+// types. A key added here is documented here: the /// lines are its description, in the
+// generated tables too. See src/engine/docs/config/project.html.
+module engine {
+  /// Where the AssetLibrary's bookkeeping runs (decodes collected, evictions chosen, files
+  /// checked); GPU uploads and frees stay on the frame thread either way.
+  enum AssetThreading {
+    /// All of it inside update(): for games with few assets.
+    frame_thread,
+    /// A library thread of its own: for games that stream many assets.
+    own_thread
+  };
+
+  /// assets: the AssetLibrary (assets::libraryConfig() turns this into an assets::LibraryConfig).
+  struct Assets {
+    /// Fixed once the library is built, as is worker_threads.
+    @default(frame_thread) AssetThreading threading;
+    /// Decode workers; 0 picks from the core count.
+    @default(0) @range(min=0, max=256) unsigned long worker_threads;
+    /// Time allowed for uploads per update(); unset picks 0.5 ms or 2 ms by upload path.
+    @optional @range(min=0, max=1000) @unit("ms") float upload_ms;
+    /// Bytes allowed for uploads per update().
+    @default(32) @range(min=1, max=4096) @unit("MiB") unsigned long upload_mb;
+    /// Unreferenced assets stay cached until resident memory exceeds this; 0 evicts at once.
+    @default(512) @range(min=0, max=1048576) @unit("MiB") unsigned long memory_budget_mb;
+    /// Bytes freed per update() at most when evicting.
+    @default(64) @range(min=1, max=65536) @unit("MiB") unsigned long evict_mb;
+    /// Assets freed per update() at most when evicting.
+    @default(64) @range(min=1, max=1000000) unsigned long evict_assets;
+    /// Decode workers pause while this much decoded data waits to upload.
+    @default(256) @range(min=1, max=65536) @unit("MiB") unsigned long decoded_budget_mb;
+    /// Reload an asset when its file changes on disk.
+    @default(FALSE) boolean hot_reload;
+    /// Time between hot-reload file checks.
+    @default(0.5) @range(min=0.01, max=60) @unit("s") float hot_reload_interval;
+  };
+};

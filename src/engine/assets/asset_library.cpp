@@ -1,6 +1,7 @@
 #include <engine/assets/asset_library.hpp>
 
 #include <engine/gpu/handle.hpp>
+#include <idl/engine.hpp>
 
 #include <cxxabi.h>
 
@@ -13,6 +14,22 @@
 #include <unordered_set>
 
 namespace assets {
+
+LibraryConfig libraryConfig(const engine::Assets& section) {
+    constexpr usize mib = usize{1} << 20;
+    LibraryConfig out;
+    out.threading = section.threading == engine::AssetThreading::own_thread ? Threading::OwnThread : Threading::FrameThread;
+    out.worker_threads = section.worker_threads;
+    out.upload_ms = section.upload_ms;
+    out.upload_bytes = usize{section.upload_mb} * mib;
+    out.memory_budget = usize{section.memory_budget_mb} * mib;
+    out.evict_bytes = usize{section.evict_mb} * mib;
+    out.evict_assets = section.evict_assets;
+    out.decoded_budget = usize{section.decoded_budget_mb} * mib;
+    out.hot_reload = section.hot_reload;
+    out.hot_reload_interval = section.hot_reload_interval;
+    return out;
+}
 
 namespace {
 

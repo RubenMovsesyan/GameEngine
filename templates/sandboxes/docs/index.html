@@ -37,6 +37,10 @@
     kernels, and declares the nodes and <code>external/</code> directories they may use
     (<code>tools/check_deps.py</code> reads them).</li>
   <li><code>build.cpp</code>: builds the project on its own, as a game's build would.</li>
+  <li><code>sandbox.yaml</code>: the <a href="../../../src/engine/docs/config/project.html">project file</a>
+    every sandbox reads at startup, its path baked in by the recipe. model_test's asset library
+    comes from its <code>assets:</code> section. <code>--profile</code> and <code>--set</code>
+    work on any sandbox.</li>
   <li><code>&lt;name&gt;/&lt;name&gt;.cpp</code>: one sandbox per directory.</li>
 </ul>
 

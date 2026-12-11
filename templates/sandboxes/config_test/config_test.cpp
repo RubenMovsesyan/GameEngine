@@ -1,19 +1,29 @@
 // Headless checks of config schemas: tools/idl/gen_cpp.py's code for config_test.idl, read
 // through src/engine/config/. Defaults, good YAML, missing keys, every kind of bad value (each
 // reported with its line and key path, and leaving the default), YAML syntax errors, writing
-// and reading back, and the schema tables.
+// and reading back, and the schema tables; then config::Project (file, profile and --set
+// layered, the command line) and the engine's own sections (engine.idl).
 //   ./run config_test              exits non-zero if anything fails
 //   ./run config_test file.yaml    prints what's wrong with file.yaml, read as config_test.idl
 
 #define RLOG_IMPLEMENTATION // the engine logs through devtools' rlog: one program, one implementation
 #include <rlog.h>
 
+#include <engine/assets/asset_library.hpp>
+#include <engine/config/project.hpp>
 #include <engine/config/schema.hpp>
 #include <idl/config_test.hpp>
+#include <idl/engine.hpp>
+
+#include <unistd.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -234,6 +244,158 @@ void tables() {
     std::printf("ok    schema tables\n");
 }
 
+
+namespace fs = std::filesystem;
+
+fs::path writeFile(const fs::path& path, std::string_view text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+    return path;
+}
+
+// Whether some error's formatted text contains text.
+bool mentions(const config::Errors& errors, std::string_view text) {
+    for (const config::Error& error : errors.list()) {
+        if (error.format().find(text) != std::string::npos) {
+            return true;
+        }
+    }
+    std::printf("  no error mentioning `%.*s`; got:\n%s", static_cast<int>(text.size()), text.data(), errors.format().c_str());
+    return false;
+}
+
+void project(const fs::path& dir) {
+    const fs::path file = writeFile(dir / "game.yaml", R"(sample:
+  source: base
+  memory_budget_mb: 100
+  window: { width: 800, title: base }
+  tags: [a, b]
+other_tool:                 # someone else's section: not an error
+  anything: [1, 2]
+profiles:
+  big:
+    sample:
+      memory_budget_mb: 2000
+      window: { height: 900 }
+      tags: [c]
+  broken: 3
+)");
+    {
+        const config::Project none;
+        CHECK(none.file().empty() && none.errors().empty());
+        CHECK(none.section<sample::Settings>("sample") == sample::Settings{});
+    }
+    {
+        const config::Project plain(config::ProjectOptions{.file = file});
+        const sample::Settings s = plain.section<sample::Settings>("sample");
+        CHECK(plain.errors().empty());
+        CHECK(plain.root() == dir);
+        CHECK(s.source == "base" && s.memory_budget_mb == 100 && s.window.width == 800 && s.window.height == 720);
+        CHECK(s.scale == 2.25); // not in the file: the default
+        CHECK(plain.section<sample::Settings>("absent") == sample::Settings{});
+    }
+    {
+        // The profile over the file, --set over both; nested sections merge, lists replace.
+        const config::Project layered(config::ProjectOptions{
+            .file = file,
+            .profile = "big",
+            .sets = {"sample.window.title=from set", "sample.tags=[x, y, z]", "sample.hot_reload=false"},
+        });
+        const sample::Settings s = layered.section<sample::Settings>("sample");
+        CHECK(layered.errors().empty());
+        CHECK(s.source == "base");               // the file
+        CHECK(s.memory_budget_mb == 2000);       // the profile
+        CHECK(s.window.width == 800 && s.window.height == 900 && s.window.title == "from set");
+        CHECK((s.tags == std::vector<std::string>{"x", "y", "z"}));
+        CHECK(!s.hot_reload);
+    }
+    {
+        const config::Project unknown(config::ProjectOptions{.file = file, .profile = "huge"});
+        CHECK(mentions(unknown.errors(), "no profile `huge`"));
+        CHECK(mentions(unknown.errors(), "(it has: big broken)"));
+        CHECK(unknown.section<sample::Settings>("sample").memory_budget_mb == 100); // the file still reads
+        const config::Project broken(config::ProjectOptions{.file = file, .profile = "broken"});
+        CHECK(mentions(broken.errors(), "game.yaml:14:3: profiles.broken: a profile is a map of sections"));
+    }
+    {
+        const config::Project sets(config::ProjectOptions{.sets = {"sample.memory_budget_mb=99999", "sample", "sample.=1", "sample.nope=1"}});
+        const sample::Settings s = sets.section<sample::Settings>("sample");
+        CHECK(mentions(sets.errors(), "--set sample.memory_budget_mb=99999: sample.memory_budget_mb: `99999` is above the maximum 65536"));
+        CHECK(mentions(sets.errors(), "--set sample: expected key.path=value"));
+        CHECK(mentions(sets.errors(), "--set sample.=1: expected key.path=value"));
+        CHECK(mentions(sets.errors(), "--set sample.nope=1: sample: unknown key `nope`"));
+        CHECK(s.memory_budget_mb == 512);
+        CHECK(sets.errors().size() == 4);
+        (void)sets.section<sample::Settings>("sample"); // read again: the same errors, not twice
+        CHECK(sets.errors().size() == 4);
+    }
+    {
+        const fs::path bad = writeFile(dir / "bad.yaml", "sample:\n  windw: 1\n");
+        const config::Project typo(config::ProjectOptions{.file = bad});
+        (void)typo.section<sample::Settings>("sample");
+        CHECK(mentions(typo.errors(), "bad.yaml:2:3: sample: unknown key `windw` (did you mean `window`?)"));
+        const config::Project missing(config::ProjectOptions{.file = dir / "nope.yaml"});
+        CHECK(mentions(missing.errors(), "can't read the file"));
+        const config::Project list(config::ProjectOptions{.file = writeFile(dir / "list.yaml", "- a\n")});
+        CHECK(mentions(list.errors(), "a project file is a map of sections"));
+    }
+    std::printf("ok    project: file, profile and --set layered; errors once each\n");
+}
+
+void arguments(const fs::path& dir) {
+    const fs::path baked = writeFile(dir / "baked.yaml", "");
+    std::vector<std::string> words = {"exe", "--models", "3", "--project", "p.yaml", "--profile", "big", "--set", "a.b=1",
+                                      "--fast", "--set", "c.d=2"};
+    std::vector<char*> argv;
+    for (std::string& word : words) {
+        argv.push_back(word.data());
+    }
+    ::unsetenv("GAMEENGINE_PROFILE");
+    const config::ProjectArguments parsed = config::Project::parseArguments(static_cast<int>(argv.size()), argv.data(), baked);
+    CHECK(parsed.errors.empty());
+    CHECK(parsed.options.file == "p.yaml" && parsed.options.profile == "big");
+    CHECK((parsed.options.sets == std::vector<std::string>{"a.b=1", "c.d=2"}));
+    CHECK(parsed.rest.size() == 5 && parsed.rest.back() == nullptr);
+    CHECK(parsed.rest.size() == 5 && std::string_view(parsed.rest[0]) == "exe" && std::string_view(parsed.rest[1]) == "--models" &&
+          std::string_view(parsed.rest[2]) == "3" && std::string_view(parsed.rest[3]) == "--fast");
+
+    // Without --project: the baked path, unless a file of that name sits next to the executable.
+    char* only[] = {words[0].data()};
+    CHECK(config::Project::parseArguments(1, only, baked).options.file == baked);
+    CHECK(config::Project::parseArguments(1, only, {}).options.file.empty());
+    const fs::path beside = fs::read_symlink("/proc/self/exe").parent_path() / ("config_test_beside_" + std::to_string(::getpid()) + ".yaml");
+    writeFile(beside, "");
+    CHECK(config::Project::parseArguments(1, only, dir / beside.filename()).options.file == beside);
+    fs::remove(beside);
+
+    ::setenv("GAMEENGINE_PROFILE", "from_env", 1);
+    CHECK(config::Project::parseArguments(1, only, {}).options.profile == "from_env");
+    char* with_flag[] = {words[0].data(), words[5].data(), words[6].data()};
+    CHECK(config::Project::parseArguments(3, with_flag, {}).options.profile == "big"); // the flag wins
+    ::unsetenv("GAMEENGINE_PROFILE");
+
+    char* dangling[] = {words[0].data(), words[3].data()};
+    CHECK(mentions(config::Project::parseArguments(2, dangling, {}).errors, "--project needs a value"));
+    std::printf("ok    command line: project flags taken out, the file found\n");
+}
+
+void engineSections() {
+    // An empty assets: section is exactly LibraryConfig's defaults: engine.idl and the struct agree.
+    const assets::LibraryConfig fromSection = assets::libraryConfig(engine::Assets{});
+    const assets::LibraryConfig defaults;
+    CHECK(fromSection.threading == defaults.threading && fromSection.worker_threads == defaults.worker_threads);
+    CHECK(fromSection.upload_ms == defaults.upload_ms && fromSection.upload_bytes == defaults.upload_bytes);
+    CHECK(fromSection.memory_budget == defaults.memory_budget && fromSection.evict_bytes == defaults.evict_bytes);
+    CHECK(fromSection.evict_assets == defaults.evict_assets && fromSection.decoded_budget == defaults.decoded_budget);
+    CHECK(fromSection.hot_reload == defaults.hot_reload && fromSection.hot_reload_interval == defaults.hot_reload_interval);
+
+    const config::Project project(config::ProjectOptions{.sets = {"assets.threading=own_thread", "assets.memory_budget_mb=64", "assets.upload_ms=1.5"}});
+    const assets::LibraryConfig set = assets::libraryConfig(project.section<engine::Assets>("assets"));
+    CHECK(project.errors().empty());
+    CHECK(set.threading == assets::Threading::OwnThread && set.memory_budget == usize{64} << 20 && set.upload_ms == 1.5f);
+    CHECK(config::structInfo<engine::Assets>().fields.size() == 10);
+    std::printf("ok    engine sections: assets: -> assets::LibraryConfig\n");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -244,6 +406,9 @@ int main(int argc, char** argv) {
         std::printf("%s", errors.empty() ? "no errors\n" : errors.format().c_str());
         return errors.empty() ? 0 : 1;
     }
+    // config::Project logs each error it finds; this test makes dozens on purpose. LOG_LEVEL=ERROR
+    // shows them.
+    ::setenv("LOG_LEVEL", "FATAL", /*overwrite=*/0);
     initLog(64 * 1024);
     defaults();
     good();
@@ -251,6 +416,11 @@ int main(int argc, char** argv) {
     syntax();
     roundTrip();
     tables();
+    const fs::path dir = fs::temp_directory_path() / ("config_test_" + std::to_string(::getpid()));
+    project(dir);
+    arguments(dir);
+    engineSections();
+    fs::remove_all(dir);
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -150,13 +150,15 @@ class Context {
         bool vsync = true;       // GAMEENGINE_VSYNC=0/1 overrides
         FramePacing pacing = {}; // {active_fps, idle_fps, idle_after_seconds}; all 0: every vsync
         bool vulkan_validation;  // on only in GAMEENGINE_DEBUG builds; GAMEENGINE_VK_VALIDATION=0/1 overrides
+        std::filesystem::path project; // the project file; empty: -DGAMEENGINE_PROJECT, else none
     };
 
     void quit();                       // the current frame still finishes
     void keepAwake();                  // activity for Config::pacing, like an input event
     InputState&amp; input();
     DebugUI&amp; debugUI();                // valid from the State's constructor on
-    int argc() const;  char** argv() const;
+    int argc() const;  char** argv() const;   // without --project / --profile / --set
+    const config::Project&amp; project() const;  // read before the State is built (config/project.html)
     int width() const; int height() const;   // framebuffer pixels
     bool isCursorCaptured() const;
     void setCursorCaptured(bool);

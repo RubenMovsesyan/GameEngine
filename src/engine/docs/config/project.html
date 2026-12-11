@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>config::Project — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>config</h4>
+  <a href="project.html">Project</a>
+  <a href="schema.html">Config schemas (IDL)</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is for</a>
+  <a href="#file">The file</a>
+  <a href="#sections">The engine's sections</a>
+  <a href="#layers">Profiles and --set</a>
+  <a href="#finding">Finding the file</a>
+  <a href="#using">Using it</a>
+  <a href="#adding">Adding a setting</a>
+</nav>
+
+<main>
+
+<h1>config::Project</h1>
+<p class="lede">
+  A game's settings, in one YAML file that the game owns. The engine defines what each section
+  holds, once, in IDL: <code>src/engine/config/schema/engine.idl</code>. You write a file that
+  matches it, and every program built on the engine reads that file. A typo or a bad value is
+  reported with its file, line and key, and a key that isn't there keeps its default.
+</p>
+
+<h2 id="what">What it is for</h2>
+<ul>
+  <li><strong>One place to configure a game.</strong> The engine's sections now, and the cook
+    and package settings as the packager arrives (<code>roadmap/project-config.md</code>).</li>
+  <li><strong>The definition is the documentation.</strong> Each key's type, default, range,
+    unit and description are in the <code>.idl</code>, and from there in the generated
+    <code>config::structInfo&lt;T&gt;()</code> tables (<a href="schema.html">schemas</a>).</li>
+  <li><strong>A game may add sections of its own</strong> with its own <code>.idl</code>
+    (<code>gameengine::idl()</code>, <code>recipes/idl.hpp</code>). It never has to.</li>
+</ul>
+
+<h2 id="file">The file</h2>
+<pre><code># templates/sandboxes/sandbox.yaml
+assets:
+  hot_reload: true
+
+profiles:
+  low_memory:
+    assets: { memory_budget_mb: 64, evict_mb: 16 }</code></pre>
+<ul>
+  <li>The top level is a map of <strong>sections</strong>, one per struct.</li>
+  <li><code>profiles:</code> is reserved: each profile is a map of sections, laid over the file.</li>
+  <li>A section nobody reads is not an error: it belongs to another program (the packager's
+    <code>cook:</code> means nothing to the game). A key inside a section that its struct
+    doesn't have <em>is</em> an error.</li>
+  <li>Relative paths in the file are relative to the file (<code>project.root()</code>).</li>
+</ul>
+
+<h2 id="sections">The engine's sections</h2>
+<table>
+  <tr><th>Section</th><th>Struct</th><th>Read by</th></tr>
+  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(section)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test does)</td></tr>
+</table>
+<p>The keys, with their defaults and ranges, are in <code>engine.idl</code>. An empty
+<code>assets:</code> gives exactly <code>LibraryConfig</code>'s defaults, and
+<code>config_test</code> checks that they agree.</p>
+
+<h2 id="layers">Profiles and --set</h2>
+<p>A section is read in layers into one struct. Each layer sets only the keys it has:</p>
+<ol>
+  <li>the struct's defaults (from the <code>.idl</code>);</li>
+  <li>the file's section;</li>
+  <li>the profile's section: <code>--profile &lt;name&gt;</code>, or <code>GAMEENGINE_PROFILE</code>;</li>
+  <li>each <code>--set key.path=value</code>, in order. The value is YAML:
+    <code>--set assets.threading=own_thread</code>, <code>--set game.levels=[a, b]</code>.</li>
+</ol>
+<p>Nested sections merge key by key, and a list replaces the list beneath it. Errors name the
+layer they come from: <code>sandbox.yaml:14:3: profiles.broken: ...</code> or
+<code>--set assets.memory_budget_mb=lots: assets.memory_budget_mb: `lots` is not a whole number</code>.
+An unknown profile is an error that lists the file's profiles.</p>
+
+<h2 id="finding">Finding the file</h2>
+<ol>
+  <li><code>--project &lt;file&gt;</code>;</li>
+  <li>a file with the baked-in name next to the executable (a packaged game);</li>
+  <li>the full path the program's build baked in: <code>-DGAMEENGINE_PROJECT="&lt;path&gt;"</code>
+    on the program's own code. <code>Application</code> puts it in
+    <code>Context::Config::project</code>, so <code>./run</code> works from any directory.</li>
+</ol>
+<p>None of these: no project, and every section is its defaults. It never searches up the
+directory tree, because from inside <code>external/GameEngine/</code> that would find the
+engine's own files.</p>
+
+<h2 id="using">Using it</h2>
+<pre><code>#include &lt;engine/config/project.hpp&gt;
+#include &lt;idl/engine.hpp&gt;
+
+// In the State's constructor: Application read the project before building the State.
+explicit Game(app::Context&amp; app)
+    : assets(app.frameHooks(), assets::libraryConfig(app.project().section&lt;engine::Assets&gt;("assets"))) {}</code></pre>
+<ul>
+  <li><code>app::Context</code> takes <code>--project</code>, <code>--profile</code> and
+    <code>--set</code> out of the command line. <code>context.argv()</code> doesn't have them,
+    so a program's <code>CliParser</code>, which rejects unknown flags, never sees them.</li>
+  <li><code>section&lt;T&gt;(name)</code> reads on every call. Its errors are logged and kept
+    in <code>errors()</code>, each once, however often the section is read.</li>
+  <li>A program without <code>Application</code> (a tool, a test):
+    <code>config::Project::parseArguments(argc, argv, baked)</code>, then
+    <code>config::Project project(arguments.options)</code>.</li>
+</ul>
+
+<h2 id="adding">Adding a setting</h2>
+<ol>
+  <li>Add the key, with its default, range, unit and a <code>///</code> description, to the
+    section's struct in <code>engine.idl</code>. A new section is a new struct.</li>
+  <li>Read it where it's used. A new section gets a line in the table above.</li>
+  <li>Nothing else: the build regenerates <code>&lt;idl/engine.hpp&gt;</code>.</li>
+</ol>
+<p>Only add a key that something reads: a key that does nothing misleads whoever sets it.</p>
+
+<footer>Source: <code>src/engine/config/project.{hpp,cpp}</code>, <code>src/engine/config/schema/engine.idl</code></footer>
+</main>
+</div>
+</body>
+</html>

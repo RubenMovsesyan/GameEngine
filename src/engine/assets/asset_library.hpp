@@ -32,6 +32,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine {
+struct Assets; // <idl/engine.hpp>
+}
+
 namespace assets {
 
 template <typename T>
@@ -85,6 +89,10 @@ struct LibraryConfig {
         bool hot_reload = false;
         f32 hot_reload_interval = 0.5f; // seconds between file checks
 };
+
+// The project file's `assets:` section (src/engine/config/schema/engine.idl) as a LibraryConfig:
+//   assets::AssetLibrary library(context, assets::libraryConfig(context.project().section<engine::Assets>("assets")));
+LibraryConfig libraryConfig(const engine::Assets& section);
 
 struct LibraryStats {
         usize resident_bytes = 0;

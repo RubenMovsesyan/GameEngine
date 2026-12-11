@@ -33,8 +33,9 @@ concept AppState = std::constructible_from<S, Context&> && !std::convertible_to<
 template <AppState S>
 class Application : public Context {
     public:
-        // argc/argv are only stored, for the State to parse (see Context::argv()).
-        explicit Application(Config config, int argc = 0, char** argv = nullptr) : Context(config, argc, argv) {}
+        // argc/argv are stored for the State to parse (see Context::argv()), once the project's
+        // flags are taken out of them (Context::project()).
+        explicit Application(Config config, int argc = 0, char** argv = nullptr) : Context(withBakedProject(std::move(config)), argc, argv) {}
 
         // Blocks until the window closes.
         void run() {
@@ -46,6 +47,17 @@ class Application : public Context {
         }
 
     private:
+        // The project file the program's build named (-DGAMEENGINE_PROJECT="<path>"), unless
+        // the Config already has one. Here, in the program's own code, not in the engine's.
+        static Config withBakedProject(Config config) {
+#if defined(GAMEENGINE_PROJECT)
+            if (config.project.empty()) {
+                config.project = GAMEENGINE_PROJECT;
+            }
+#endif
+            return config;
+        }
+
         std::optional<S> m_state;
 };
 

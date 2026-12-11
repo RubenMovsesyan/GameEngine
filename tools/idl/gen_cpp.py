@@ -51,6 +51,13 @@ def cpp_double(value: float | None) -> str:
     return "std::nullopt" if value is None else repr(float(value))
 
 
+def number_text(value: float | None) -> str:
+    """A limit as a person writes it: 1000000, 0.5; empty when there is none."""
+    if value is None:
+        return ""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
 def cpp_default(f: parse.Field) -> str:
     """The member initializer, " = x" or "{}"."""
     t = f.type
@@ -132,7 +139,7 @@ def header(spec: parse.Spec, stem: str, source: str) -> str:
                 w.lines += doc_lines(f.doc, "    ")
                 notes = []
                 if f.min is not None or f.max is not None:
-                    notes.append(f"{'' if f.min is None else f'{f.min:g}'}..{'' if f.max is None else f'{f.max:g}'}")
+                    notes.append(f"{number_text(f.min)}..{number_text(f.max)}")
                 if f.unit:
                     notes.append(f.unit)
                 comment = f" // {', '.join(notes)}" if notes else ""
@@ -202,10 +209,10 @@ def source(spec: parse.Spec, stem: str, source_name: str) -> str:
         for f in decl.fields:
             if f.optional:
                 w.emit(f"    if (value.{f.name}) {{")
-                w.emit(f"        config::write(node.append_child() << ryml::key(ryml::csubstr({cpp_string(f.name)})), *value.{f.name});")
+                w.emit(f"        config::write(config::appendChild(node, {cpp_string(f.name)}), *value.{f.name});")
                 w.emit("    }")
             else:
-                w.emit(f"    config::write(node.append_child() << ryml::key(ryml::csubstr({cpp_string(f.name)})), value.{f.name});")
+                w.emit(f"    config::write(config::appendChild(node, {cpp_string(f.name)}), value.{f.name});")
         w.emit("}")
         w.emit()
     w.enter(("config",))

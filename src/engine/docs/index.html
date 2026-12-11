@@ -66,6 +66,7 @@
   <a href="app/worker.html">Worker</a>
 
   <h4>config</h4>
+  <a href="config/project.html">Project</a>
   <a href="config/schema.html">Config schemas (IDL)</a>
 
   <h4>utils</h4>
@@ -109,7 +110,7 @@
 </div>
 <div class="box">
   <div class="name">config/</div>
-  <div class="desc"><a href="config/schema.html">Config schemas</a>: YAML read into structs generated from IDL by <code>tools/idl</code>. <code>config::Document</code> parses with positions; <code>config::read</code>/<code>write</code>/<code>load</code>/<code>dump</code> and the schema tables are what the generated code is built on. Every error names a file, line and key path. Uses rapidyaml; depends on no other module.</div>
+  <div class="desc"><a href="config/project.html">Project</a>: a game's settings in one YAML file, by section, with profiles and <code>--set</code> over it; the engine's sections are defined in <code>config/schema/engine.idl</code>, and <code>app::Context::project()</code> reads the file before the State is built. <a href="config/schema.html">Config schemas</a>: YAML read into structs generated from IDL by <code>tools/idl</code>. <code>config::Document</code> parses with positions; <code>config::read</code>/<code>write</code>/<code>load</code>/<code>dump</code> and the schema tables are what the generated code is built on. Every error names a file, line and key path. Uses rapidyaml; depends on no other module.</div>
 </div>
 <div class="box">
   <div class="name">utils/</div>

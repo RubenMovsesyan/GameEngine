@@ -76,6 +76,8 @@ clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
 ./build                                 # every time after
 ./run                                   # build, then launch the engine's model sandbox
 ./run <name> [args]                     # an app (src/apps/<name>) or an engine sandbox (templates/sandboxes/<name>)
+                                        # any of them: --project <file> --profile <name> --set key.path=value
+                                        # (the project file, src/engine/docs/config/project.html)
 ./build --debug                         # -O0, Vulkan validation layer on; the default is -O2 -g with asserts
 ./build --sanitize address              # ASan + UBSan, into .build-asan/ (the normal build is untouched)
 ./build --sanitize thread               # ThreadSanitizer, into .build-tsan/ (asset_test only: NVIDIA's driver crashes under TSan)

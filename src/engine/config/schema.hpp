@@ -235,27 +235,34 @@ void load(const Document& document, T& out, Errors& errors) {
 template <class T>
 void write(ryml::NodeRef node, const T& value);
 
+// A new child of map with this key, for write() to fill. key must outlive the tree (a literal).
+inline ryml::NodeRef appendChild(ryml::NodeRef map, std::string_view key) {
+    ryml::NodeRef child = map.append_child();
+    child.set_key(ryml::csubstr(key.data(), key.size()));
+    return child;
+}
+
 template <class T>
 void write(ryml::NodeRef node, const T& value) {
     if constexpr (IsVector<T>::value) {
-        node |= ryml::SEQ;
+        node.set_seq();
         for (const auto& element : value) {
             write(node.append_child(), element);
         }
     } else if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
-        node |= ryml::MAP;
+        node.set_map();
         save(node, value); // generated, found by argument-dependent lookup
     } else if constexpr (std::is_same_v<T, std::string>) {
-        node << ryml::csubstr(value.data(), value.size());
+        node.save(ryml::csubstr(value.data(), value.size()));
     } else if constexpr (std::is_same_v<T, bool>) {
-        node << ryml::csubstr(value ? "true" : "false");
+        node.save(ryml::csubstr(value ? "true" : "false"));
     } else if constexpr (std::is_enum_v<T>) {
         const std::string_view text = name(value);
-        node << ryml::csubstr(text.data(), text.size());
+        node.save(ryml::csubstr(text.data(), text.size()));
     } else if constexpr (std::is_same_v<T, signed char> || std::is_same_v<T, unsigned char>) {
-        node << static_cast<int>(value); // as a number, not a character
+        node.save(static_cast<int>(value)); // as a number, not a character
     } else {
-        node << value;
+        node.save(value);
     }
 }
 

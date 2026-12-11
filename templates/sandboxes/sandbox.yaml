@@ -1,0 +1,16 @@
+# The sandboxes' project file (config::Project). Every sandbox reads it at startup, the way a game
+# reads its own: the recipe bakes its path in. The sections are defined, with every key's
+# meaning and default, in src/engine/config/schema/engine.idl.
+#
+#   ./run model_test --profile low_memory           a profile, over everything below
+#   ./run model_test --set assets.hot_reload=false  one key, over everything
+#
+# asset_stress and render_test configure their own AssetLibrary: a test shouldn't change with
+# this file.
+
+assets:
+  hot_reload: true          # model_test: save a .glb again and it updates live
+
+profiles:
+  low_memory:
+    assets: { memory_budget_mb: 64, evict_mb: 16 }

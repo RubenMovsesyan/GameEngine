@@ -14,6 +14,10 @@
   <span class="tag">C++23 · Vulkan · sokol · Linux</span>
   <a href="../../../../docs/index.html">&larr; All docs</a>
 
+  <h4>config</h4>
+  <a href="project.html">Project</a>
+  <a href="schema.html">Config schemas (IDL)</a>
+
   <h4>this page</h4>
   <a href="#what">What it is for</a>
   <a href="#idl">Writing a schema</a>
@@ -32,9 +36,9 @@
   write themselves from YAML. Every mistake in a file is reported with its file, line, column
   and key path, and leaves that key's default in place. The compiler is ours, in Python
   (<code>tools/idl/</code>), so Python tools read the same schema. The runtime is
-  <code>src/engine/config/</code>. <strong>Today</strong> only <code>config_test</code> uses it;
-  the project file (<code>config::Project</code>, the engine's own <code>engine.idl</code>) comes
-  next (<code>roadmap/project-config.md</code>, step 2).
+  <code>src/engine/config/</code>. The engine's own sections are in
+  <code>src/engine/config/schema/engine.idl</code>, read from a game's
+  <a href="project.html">project file</a>.
 </p>
 
 <h2 id="what">What it is for</h2>

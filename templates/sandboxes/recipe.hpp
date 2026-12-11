@@ -43,6 +43,11 @@ struct Sandboxes {
             options.engine->use(group); // <engine/...>, the engine's externals, defines, links
             options.libraries->use(group, externals);
             group.addInclude(Include<Direct>(gameengine::nodeIncludeView(component, "libs/testing"))); // <libs/testing/...>
+            // The project file every sandbox reads at startup (app::Context::project()), baked in
+            // as a full path so ./run works from anywhere. Single-quoted: buildcpp's commands go
+            // through the shell.
+            group.addCompileFlag("'-DGAMEENGINE_PROJECT=\"" +
+                                 std::filesystem::absolute(component.source("templates/sandboxes/sandbox.yaml")).lexically_normal().string() + "\"'");
 
             // One binary per sandbox: the engine + that sandbox's own entry point. Each entry
             // file is named after its directory (not a shared "main.cpp"): buildcpp's

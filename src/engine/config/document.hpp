@@ -50,8 +50,10 @@ struct Location {
 // A parsed YAML text. Doesn't move its buffers: node references stay valid as long as it lives.
 class Document {
     public:
-        // A syntax error goes into errors, and leaves an empty document (root() is a null map).
-        static Document parse(std::string file, std::string_view text, Errors& errors);
+        // A syntax error goes into errors, and leaves an empty document (root() is an empty map).
+        // positions = false: errors name only the file (for text that isn't a file's, such as
+        // a --set argument, where "line 1" would mean nothing).
+        static Document parse(std::string file, std::string_view text, Errors& errors, bool positions = true);
         // Reads and parses a file; a file that can't be read is an error too.
         static Document load(const std::filesystem::path& path, Errors& errors);
 

@@ -6,6 +6,8 @@ the `libs/testing` node. Not part of the engine node (src/engine/ holds only the
 Repository-wide rules are in the root `AGENTS.md`; the engine's own in `src/engine/AGENTS.md`.
 
 ```
+sandbox.yaml      the project file every sandbox reads (app::Context::project()); its path is
+                  baked in by the recipe (-DGAMEENGINE_PROJECT)
 recipe.hpp        the sandboxes component: which sandboxes, their CUDA kernels; declares the
                   nodes (engine, libs/testing) and externals it may use (tools/check_deps.py)
 build.cpp         builds this project on its own, from this directory (--engine <root>, ../..

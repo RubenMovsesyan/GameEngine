@@ -348,12 +348,15 @@ anything: engine settings, cook rules, what gets packed.
 
 ## The schema in IDL
 
-**One `.idl` per owner, and each lives with its owner:**
+**Every section is defined in the engine** (decided 2026-12-11, replacing "one `.idl` per
+owner"):
 
-- the engine's sections (`assets`, `window`, `graphics`, …) in
-  `src/engine/config/schema/engine.idl`;
-- the packager's (`cook`, `package`) in `src/apps/packager/schema/package.idl`;
-- the game's in its own repo.
+- the runtime sections (`assets`, `window`, `graphics`, …) and the tools' (`cook`,
+  `package`), all in `src/engine/config/schema/`. The packager and cooker read the
+  definitions from the engine, the way they use the rest of it. A game configures everything
+  by writing YAML that matches them.
+- a game *may* add sections of its own with its own `.idl` (`gameengine::idl()`), but never
+  has to.
 
 The dependency rule applies to IDL `#include`s too.
 
@@ -552,6 +555,22 @@ parse.
    - `Context::project()`;
    - `templates/sandboxes/sandbox.yaml`, with `assets.source` set to the repo's
      `test_assets`.
+
+   *Done 2026-12-11* (src/engine/docs/config/project.html):
+   - `engine.idl` has `assets:` with the AssetLibrary's settings. `assets::libraryConfig()`
+     turns the section into a `LibraryConfig`, and config_test checks that their defaults agree.
+   - `source`, `cooked` and `mode` wait for steps 4 and 6, when something reads them. A key
+     that does nothing would mislead.
+   - `config::Project` reads a section in layers into one struct: the file, then the profile,
+     then each `--set`. Nested sections merge, lists replace. Each error names its layer: a
+     file line, or the `--set` argument.
+   - `app::Context` reads the project before the State is built, and takes the project's flags
+     out of `argv()` so a program's `CliParser` never sees them.
+   - `Application` fills in the baked path (`-DGAMEENGINE_PROJECT`, compiled into the
+     program's own code).
+   - `sandbox.yaml`, baked in by the sandboxes recipe. model_test's asset library comes from
+     it (hot reload was hard-coded before).
+   - config_test covers Project: 130 checks, normal/ASan/TSan.
 3. **The outside-in check.**
    - `templates/game/` and `gameengine::game()`;
    - a `./check` step that builds the template in place (`--engine ../..`) and runs it.

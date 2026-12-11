@@ -11,12 +11,17 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
 struct sapp_event;
+
+namespace config {
+class Project;
+}
 
 namespace app {
 
@@ -78,6 +83,11 @@ class Context {
 #else
                 bool vulkan_validation = false;
 #endif
+                // The project file (config::Project), read before the State is built. Empty:
+                // the one the build baked in (-DGAMEENGINE_PROJECT="<path>", which Application
+                // fills in), else none. --project on the command line wins; see
+                // config::Project::parseArguments for the order.
+                std::filesystem::path project;
         };
 
         ~Context();
@@ -105,10 +115,17 @@ class Context {
         // render target.
         DebugUI& debugUI() { return *m_debug_ui; }
 
-        // The command line Application was given, for the State to parse with CliParser.
-        // argc is 0 and argv null when none was passed.
-        int argc() const { return m_argc; }
-        char** argv() const { return m_argv; }
+        // The command line Application was given, for the State to parse with CliParser,
+        // without the project's flags (--project, --profile, --set). argc is 0 and argv null
+        // when none was passed.
+        int argc() const { return m_args.empty() ? 0 : static_cast<int>(m_args.size()) - 1; }
+        char** argv() const { return m_args.empty() ? nullptr : const_cast<char**>(m_args.data()); }
+
+        // The project file, read before the State is built: settings by section, as
+        // project().section<engine::Assets>("assets") (include <engine/config/project.hpp>
+        // and the section's <idl/...> header). With no project file, every section is its
+        // defaults. Its errors are logged once read; project().errors() lists them.
+        const config::Project& project() const { return *m_project; }
 
         // Framebuffer size in pixels. Only meaningful once the State exists.
         int width() const;
@@ -154,8 +171,8 @@ class Context {
         static void cleanupCallback(void* user_data);
 
         Config m_config;
-        int m_argc;
-        char** m_argv;
+        std::vector<char*> m_args; // argv without the project's flags, null-terminated; empty: none given
+        std::unique_ptr<config::Project> m_project;
         Callback m_init;
         Callback m_frame;
         Callback m_cleanup;

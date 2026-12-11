@@ -1,5 +1,9 @@
 #include <engine/app/context.hpp>
 
+#include <engine/config/project.hpp>
+
+#include <rlog.h>
+
 #include <sokol_app.h>
 
 #include <sokol_gfx.h>
@@ -66,7 +70,16 @@ void lockWindowSize(int width, int height) {
 
 } // namespace
 
-Context::Context(Config config, int argc, char** argv) : m_config(config), m_argc(argc), m_argv(argv) {}
+Context::Context(Config config, int argc, char** argv) : m_config(std::move(config)) {
+    config::ProjectArguments arguments = config::Project::parseArguments(argc, argv, m_config.project);
+    for (const config::Error& error : arguments.errors.list()) {
+        RLOG(LL_ERROR, "config: %s", error.format().c_str());
+    }
+    if (argc > 0) {
+        m_args = std::move(arguments.rest);
+    }
+    m_project = std::make_unique<config::Project>(arguments.options);
+}
 
 Context::~Context() {
     for (auto& worker : m_workers) {

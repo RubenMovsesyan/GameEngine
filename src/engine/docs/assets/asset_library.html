@@ -148,6 +148,9 @@ struct LibraryConfig {
         f32 hot_reload_interval = 0.5f; // seconds between file checks
 };
 
+// The project file's assets: section as a LibraryConfig (../config/project.html):
+LibraryConfig libraryConfig(const engine::Assets&amp; section);
+
 struct LibraryStats {
         usize resident_bytes = 0;
         usize resident_assets = 0;

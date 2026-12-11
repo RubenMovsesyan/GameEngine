@@ -7,8 +7,11 @@
 // Built from the repo root's build.cpp (sharing the engine's objects), or on its own with
 // templates/sandboxes/build.cpp. Include buildcpp (build.hpp, cuda.hpp) and the engine's recipe
 // before this one.
+#include "../../recipes/idl.hpp"
+
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,7 +47,7 @@ struct Sandboxes {
             // One binary per sandbox: the engine + that sandbox's own entry point. Each entry
             // file is named after its directory (not a shared "main.cpp"): buildcpp's
             // dependency map is keyed by file stem.
-            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress"};
+            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress", "config_test"};
             if (!gameengine::GameEngine::metal) {
                 names.insert(names.end(), {"recorder_test", "render_test"}); // render_test captures through Recorder
             }
@@ -59,6 +62,20 @@ struct Sandboxes {
                 for (const auto& [name, kernel] : cuda_sandboxes) {
                     names.push_back(name);
                 }
+            }
+
+            // Config schemas (tools/idl): C++ generated from each .idl, its object linked into
+            // the sandbox the schema belongs to. { sandbox, its .idl }
+            const std::vector<std::pair<std::string, std::string>> schemas = {
+                {"config_test", "config_test.idl"},
+            };
+            std::map<std::string, Task*> schema_objects;
+            for (const auto& [name, schema] : schemas) {
+                const auto outputs = gameengine::idl(component, group, {
+                    .engine = component.source("."),
+                    .schemas = {component.source(std::filesystem::path("templates/sandboxes") / name / schema)},
+                });
+                schema_objects[name] = outputs.objects.front();
             }
 
             std::filesystem::create_directories(options.bin_dir);
@@ -85,6 +102,9 @@ struct Sandboxes {
                 Task& binary = group.addTask(Output(Binary(options.bin_dir / name)));
                 options.engine->link(binary);
                 binary.depends_on(main_object);
+                if (const auto it = schema_objects.find(name); it != schema_objects.end()) {
+                    binary.depends_on(*it->second);
+                }
             }
             return {group};
         }

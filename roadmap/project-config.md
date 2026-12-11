@@ -532,8 +532,20 @@ parse.
 1. **IDL toolchain.**
    - `tools/idl` (parse and gen_cpp), with its tests in `./check`;
    - a `gameengine::project()` recipe helper that runs it into the caller's `.build/`.
+
+   *Done 2026-12-11* (src/engine/docs/config/schema.html):
+   - `tools/idl/parse.py`, `gen_cpp.py`, and `test_idl.py` (in `./check`).
+   - The helper is `gameengine::idl()` in `recipes/idl.hpp`. It runs at configure time and
+     rewrites only files that changed. `gameengine::project()` stays the name for step 3's
+     whole-project helper.
+   - The generated code needs a runtime, so this step already did two items planned for step 2:
+     - `src/engine/config/` (`Document`, `Reader`, `read`/`write`/`load`/`dump`, the tables);
+     - rapidyaml in the engine's externals.
+   - `config_test` (sandbox, normal/ASan/TSan in `./check`) reads a schema with every feature.
+   - *Left for step 2:* `check_deps.py` doesn't check `.idl` `#include`s against the dependency
+     rule yet. There is only one schema so far.
 2. **Engine `config/`.**
-   - rapidyaml in the engine's externals;
+   - ~~rapidyaml in the engine's externals~~ (done in step 1);
    - `engine.idl` with `assets`;
    - `Project`: profiles, `--project` / `--profile` / `--set`, the baked-in path, errors
      that give file and line;

@@ -65,6 +65,9 @@
   <a href="app/input_state.html">InputState</a>
   <a href="app/worker.html">Worker</a>
 
+  <h4>config</h4>
+  <a href="config/schema.html">Config schemas (IDL)</a>
+
   <h4>utils</h4>
   <a href="utils/display.html">Display</a>
   <a href="utils/video_encoder.html">VideoEncoder</a>
@@ -103,6 +106,10 @@
 <div class="box">
   <div class="name">app/</div>
   <div class="desc">Runtime shell: <a href="app/application.html">Application</a> and Context (sokol_app window and frame loop, the GPU context, workers, frame hooks), <a href="app/input_state.html">InputState</a> (keyboard/mouse), <a href="app/debug_ui.html">DebugUI</a> (ImGui), <a href="app/worker.html">Worker</a>, <a href="app/cli_parser.html">CliParser</a>.</div>
+</div>
+<div class="box">
+  <div class="name">config/</div>
+  <div class="desc"><a href="config/schema.html">Config schemas</a>: YAML read into structs generated from IDL by <code>tools/idl</code>. <code>config::Document</code> parses with positions; <code>config::read</code>/<code>write</code>/<code>load</code>/<code>dump</code> and the schema tables are what the generated code is built on. Every error names a file, line and key path. Uses rapidyaml; depends on no other module.</div>
 </div>
 <div class="box">
   <div class="name">utils/</div>
@@ -177,7 +184,7 @@
 <table>
   <thead><tr><th>Command</th><th>Runs</th><th>Time</th></tr></thead>
   <tbody>
-    <tr><td><code>./check</code></td><td>The node dependency check (<code>tools/check_deps.py</code>, see the <a href="../../../docs/index.html#enforced">repository docs</a>), three builds (normal, ASan + UBSan, ThreadSanitizer), then <code>asset_test</code> (headless checks of <code>src/engine/assets</code>, every case under both <code>assets::Threading</code> modes) and the cooker's <code>cooker_test</code> in each. No window.</td><td>seconds, after the first build</td></tr>
+    <tr><td><code>./check</code></td><td>The node dependency check (<code>tools/check_deps.py</code>, see the <a href="../../../docs/index.html#enforced">repository docs</a>) and the IDL compiler's tests (<code>tools/idl</code>), three builds (normal, ASan + UBSan, ThreadSanitizer), then <code>asset_test</code> (headless checks of <code>src/engine/assets</code>, every case under both <code>assets::Threading</code> modes), <code>config_test</code> (<a href="config/schema.html">config schemas</a>) and the cooker's <code>cooker_test</code> in each. No window.</td><td>seconds, after the first build</td></tr>
     <tr><td><code>./check gpu</code></td><td>The above, plus <code>render_test</code> (a fixed scene compared pixel by pixel with <code>templates/sandboxes/render_test/golden/</code>) and <code>asset_stress</code> (levels stream in and out, in both threading modes; fails on load errors or memory not returning to its baseline), normal and under ASan; then <code>asset_stress --churn</code> (models evicted and reloaded while drawing) under the Vulkan validation layer with synchronization checks, failing on any message.</td><td>about 90 seconds</td></tr>
     <tr><td><code>./check perf --save</code></td><td>Keeps the current build of <code>asset_stress</code> as the reference, in <code>.perf/</code> (not in git). Run it before the change.</td><td></td></tr>
     <tr><td><code>./check perf</code></td><td>Runs the reference and the current build alternately (5 runs each, vsync off) on two workloads &mdash; 1,000 small models, and 200 models with 1024&sup2; textures &mdash; and prints each metric as better, same or worse.</td><td>about 1.5&nbsp;min</td></tr>
@@ -190,7 +197,7 @@
   <li>A metric is <em>worse</em> or <em>better</em> only when its median moves by more than 10% and past a small absolute floor. The single worst frame (<code>*_max</code>) varies by a third between identical runs, so it is shown but never decides the result.</li>
   <li><code>render_test</code> fails when more than 0.2% of pixels differ by more than 8 levels in a channel, and writes the frame and a difference image to <code>.build/render_test/</code>. After an intended visual change, <code>./run render_test --update</code> saves the new golden image; commit it with the change. A different GPU or driver may need that once too.</li>
   <li>Windowed tests run ASan without leak checks: the GPU driver and dbus leak at exit in ways LeakSanitizer can&rsquo;t suppress. <code>asset_test</code> keeps them.</li>
-  <li>ThreadSanitizer runs <code>asset_test</code> only: NVIDIA&rsquo;s driver threads crash inside TSan&rsquo;s allocator before a windowed test draws its first frame.</li>
+  <li>ThreadSanitizer runs only the headless tests (<code>asset_test</code>, <code>config_test</code>, <code>cooker_test</code>): NVIDIA&rsquo;s driver threads crash inside TSan&rsquo;s allocator before a windowed test draws its first frame.</li>
   <li><code>render_test</code> is Vulkan only (it reads frames back through <code>graphics::Recorder</code>); on macOS <code>./check gpu</code> skips it.</li>
 </ul>
 

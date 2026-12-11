@@ -11,7 +11,7 @@ recipe.hpp        the sandboxes component: which sandboxes, their CUDA kernels; 
 build.cpp         builds this project on its own, from this directory (--engine <root>, ../..
                   by default), into ./.build/ -- what a game's build looks like
 <name>/<name>.cpp one sandbox per directory, entry file named after it (buildcpp keys objects
-                  by file stem): model_test, point_test, asset_test, asset_stress,
+                  by file stem): model_test, point_test, asset_test, asset_stress, config_test,
                   recorder_test, render_test (not on Metal), cuda_points_test, galaxy_sim (CUDA)
 <name>/test_assets/   gitignored; keep the .gitkeep
 render_test/golden/   the tracked golden image
@@ -24,6 +24,9 @@ docs/index.html   what each sandbox is for
 - **Adding a sandbox:** a directory `<name>/` with `<name>.cpp`, and its name in the
   recipe's list. Anything it includes beyond the engine and `libs/testing` goes in `externals`
   (check_deps fails otherwise).
+- **Config schemas:** a sandbox's `.idl` is listed in the recipe's `schemas`; its C++ is
+  generated (recipes/idl.hpp) and linked into that sandbox only. config_test's schema is the
+  IDL compiler's test of every feature.
 - **CUDA sandboxes** list their `.cu` in the recipe. nvcc writes `<name>.ptx` next to the binary,
   and the sandbox loads it from beside its own executable (`/proc/self/exe`), so the same code
   works from the root build and the standalone one.

@@ -39,9 +39,10 @@ struct GameEngine {
         // a library in recipes/libraries.hpp, which gives the include path (and, for imgui,
         // the objects to link).
         static constexpr std::array<std::string_view, 0> nodes = {};
-        static constexpr std::array<std::string_view, 8> externals = {
+        static constexpr std::array<std::string_view, 10> externals = {
             "sokol", "sokol/util", "imgui", "devtools", "Eigen", "cgltf", "stb",
             "VulkanMemoryAllocator/include", // gpu::ResourceAllocator; Vulkan builds only
+            "rapidyaml/src", "rapidyaml/ext/c4core.src", // config::Document (YAML)
         };
 
         // Backend per platform: Metal on macOS, Vulkan on Linux. src/engine/gpu/sokol.cpp turns the
@@ -147,6 +148,8 @@ struct GameEngine {
             }
 
             std::vector<std::string> engine_sources = {
+                "src/engine/config/document.cpp",
+
                 "src/engine/gpu/handle.cpp",
 
                 "src/engine/graphics/primitives/scene/camera.cpp",

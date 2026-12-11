@@ -9,7 +9,8 @@ node's own `AGENTS.md` before working in it — this file covers only what spans
 ```
 build.cpp      the build script, C++23: a toolchain, the libraries, then the node recipes into binaries
 recipes/       build recipes shared by every build (ours, or a game's with the engine at
-               external/GameEngine): toolchain.hpp (flags), libraries.hpp (every library under
+               external/GameEngine): toolchain.hpp (flags), idl.hpp (config schemas into C++
+               for any component), libraries.hpp (every library under
                external/, registered once; compiled ones -- imgui, rapidyaml, bc7enc_rdo -- are
                components of their own, specs in libraries/)
 buildcpp/      git submodule, the build system (build.hpp)
@@ -17,7 +18,8 @@ external/      third-party dependencies, one submodule per directory (see extern
 docs/          the hub: index.html (links every node's docs) + style.css, shared by every page
 roadmap/       scratch backlog of planned work, pre project-management-system
 test_assets/   not in git: real textures and models to load and cook (tools/fetch_test_assets.py)
-tools/         helper scripts (check_deps.py: the dependency rule, run by ./check;
+tools/         helper scripts (idl/: the config schema compiler, IDL -> C++, see
+               src/engine/docs/config/schema.html; check_deps.py: the dependency rule, run by ./check;
                perf_compare.py, used by ./check perf; fetch_test_assets.py)
 check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
@@ -91,7 +93,7 @@ mirror source paths into `.build/`.
 ## Checking a change
 
 ```sh
-./check               # dependency check, build + ASan + TSan builds, asset_test and cooker_test in all three (no window, seconds)
+./check               # dependency check, IDL tests, build + ASan + TSan builds, asset_test, config_test and cooker_test in all three (no window, seconds)
 ./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
                       #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
 ./check perf --save   # before a change: keep this build as the perf reference (.perf/)

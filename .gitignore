@@ -18,3 +18,6 @@ templates/*/compile_commands.json
 .cooked/
 # Test assets (python3 tools/fetch_test_assets.py): downloaded, CC0, not in git yet.
 /test_assets/
+
+# Python bytecode (tools/)
+__pycache__/

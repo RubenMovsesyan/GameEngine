@@ -33,6 +33,9 @@ scene/      Model + Material assets (handles + local transforms), submitModel/re
 assets/     AssetLibrary (handles, scopes, budgets, hot reload), JobPool + built-in loaders in loaders/ (glTF, image)
             ktx2.hpp: the cooked-texture file format (KTX2 layout + formats), written by the cooker app
 app/        Application<State> (owns the State + frame loop) over Context (window, input, workers)
+config/     YAML configs read into structs generated from IDL (tools/idl/gen_cpp.py): Document
+            (positions, syntax errors), Reader, read/write/load/dump, schema tables (schema.hpp).
+            Depends on no other module; uses rapidyaml
 utils/      small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg, FrameHooks:
             per-frame work run before the State's frame())
 docs/       one HTML page per class/concept, plus index.html (the engine overview)

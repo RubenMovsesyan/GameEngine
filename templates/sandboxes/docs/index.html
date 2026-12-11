@@ -46,6 +46,7 @@
   <tr><td><code>model_test</code></td><td>The interactive model viewer: <code>./run</code> with no name, <code>--model &lt;file&gt;.glb</code>.</td><td>&mdash;</td></tr>
   <tr><td><code>point_test</code></td><td>A rotating disc of self-luminous points through <code>PointRenderer</code>.</td><td>&mdash;</td></tr>
   <tr><td><code>asset_test</code></td><td>Headless checks of <code>assets::</code>: lifetimes, cancellation, budgets, failures, hot reload, the loaders' CPU half.</td><td><code>./check</code> (normal, ASan, TSan)</td></tr>
+  <tr><td><code>config_test</code></td><td>Reads YAML through C++ generated from <code>config_test.idl</code>, a schema with every IDL feature: defaults, bad values, syntax errors, dump and load back. <code>./run config_test file.yaml</code> lists a file's errors. See <a href="../../../src/engine/docs/config/schema.html">config schemas</a>.</td><td><code>./check</code> (normal, ASan, TSan)</td></tr>
   <tr><td><code>asset_stress</code></td><td>Streams levels of generated models in and out of a live frame loop; <code>--churn</code> evicts while drawing.</td><td><code>./check gpu</code>, <code>./check perf</code></td></tr>
   <tr><td><code>recorder_test</code></td><td>Records a known colour sequence through <code>graphics::Recorder</code>. Not on Metal.</td><td>&mdash;</td></tr>
   <tr><td><code>render_test</code></td><td>Renders a fixed scene and compares it with <code>render_test/golden/</code>; <code>--update</code> saves a new one. Not on Metal.</td><td><code>./check gpu</code></td></tr>

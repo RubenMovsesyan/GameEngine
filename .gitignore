@@ -12,3 +12,5 @@ src/engine/sandbox/*/test_assets/*
 .perf/
 # Cooked assets (./run cooker --cook <dir>): build output, regenerated from the sources.
 .cooked/
+# Test assets (python3 tools/fetch_test_assets.py): downloaded, CC0, not in git yet.
+/test_assets/

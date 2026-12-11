@@ -12,8 +12,9 @@ buildcpp/      git submodule, the build system (build.hpp)
 external/      third-party dependencies, one submodule per directory (see external/AGENTS.md)
 docs/          the hub: index.html (links every node's docs) + style.css, shared by every page
 roadmap/       scratch backlog of planned work, pre project-management-system
+test_assets/   not in git: real textures and models to load and cook (tools/fetch_test_assets.py)
 tools/         helper scripts (check_deps.py: the dependency rule, run by ./check;
-               perf_compare.py, used by ./check perf)
+               perf_compare.py, used by ./check perf; fetch_test_assets.py)
 check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
 src/

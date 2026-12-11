@@ -8,6 +8,9 @@ textures. Ordered roughly by dependency.*
 
 ## 1. The engine reads cooked files
 
+*Planned in detail, with sections 2 and 3, in [cooked-textures-engine.md](cooked-textures-engine.md).
+Test textures: `python3 tools/fetch_test_assets.py` (into the gitignored `test_assets/`).*
+
 - **KTX2 loader** in `src/engine/assets/loaders/` (next to `image.hpp`), built on
   `assets/ktx2.hpp`. It validates the header, DFD and level index (reject what the writer
   wouldn't write), then hands the levels to `PixelData` as is: no decode. Register it with

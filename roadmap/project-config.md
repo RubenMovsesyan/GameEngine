@@ -492,6 +492,17 @@ parse.
 0. **Split the build from the recipes.** This changes no behaviour: every binary and flag is
    the same, and `./check gpu` passes as it is.
 
+   *Landed 2026-12-11:*
+   - `recipes/toolchain.hpp`, `recipes/library.hpp`, `recipes/libraries.hpp` and
+     `recipes/libraries/{imgui,rapidyaml,bc7enc_rdo}.hpp`.
+   - Node recipes look their `externals` up by name, so `check_deps.py` needed no change.
+   - The engine's Exports gained `link(binary)`.
+
+   *Deferred:*
+   - The `--sanitize` and `--debug` build arguments. The environment variables still work.
+     The arguments come with named targets (0b), because the build directory has to be
+     chosen before `Build` reads its arguments.
+   - The sandbox and CUDA logic stays in `build.cpp` until 0c moves the sandboxes.
    - `recipes/toolchain.hpp`, plus `recipes/libraries/` for each external;
    - imgui out of the engine recipe, and bc7enc_rdo out of the cooker's;
    - rapidyaml added here, built by nothing yet;

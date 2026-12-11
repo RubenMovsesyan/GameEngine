@@ -7,7 +7,11 @@ node's own `AGENTS.md` before working in it — this file covers only what spans
 ## Layout
 
 ```
-build.cpp      the build script, C++23: composes the node recipes into binaries
+build.cpp      the build script, C++23: a toolchain, the libraries, then the node recipes into binaries
+recipes/       build recipes shared by every build (ours, or a game's with the engine at
+               external/GameEngine): toolchain.hpp (flags), libraries.hpp (every library under
+               external/, registered once; compiled ones -- imgui, rapidyaml, bc7enc_rdo -- are
+               components of their own, specs in libraries/)
 buildcpp/      git submodule, the build system (build.hpp)
 external/      third-party dependencies, one submodule per directory (see external/AGENTS.md)
 docs/          the hub: index.html (links every node's docs) + style.css, shared by every page
@@ -34,7 +38,10 @@ apps/*  ──►  libs/*  ──►  engine  ──►  external/*
   or lib node. An app may use the engine (and libs), never another app. A lib never uses an app.
 - **Each node declares what it uses**, once, in its `build_recipe.hpp`: the nodes it depends on
   and the `external/` directories it includes. Using something new means declaring it there
-  first; widening the engine's externals is an engine change and needs a reason.
+  first; widening the engine's externals is an engine change and needs a reason. The recipe
+  gets each external's include path (and, for a compiled library, its objects) from
+  `recipes/libraries.hpp` by that same name; a new external gets a spec there, and a compiled
+  one a file in `recipes/libraries/`. A node recipe never compiles a library's sources itself.
 - **Includes name their node:** `#include <engine/gpu/handle.hpp>`,
   `#include <apps/cooker/gui/log_panel.hpp>` — never a relative `../` path into another node.
 - **When an app needs something the engine should have** (a file format's reader, a GPU
@@ -50,9 +57,12 @@ apps/*  ──►  libs/*  ──►  engine  ──►  external/*
 - **Adding an app:** `src/apps/<name>/` with a `build_recipe.hpp` (copy the cooker's), an
   `AGENTS.md`, a `docs/index.html`; register the component in `build.cpp`, link the docs from
   the hub, and add a smoke run to `./check gpu`.
-- **A node that uses the engine** calls the engine recipe's `Exports::use(group)` on its own
-  build group (the engine's view, externals, defines, links), adds its own view with
-  `gameengine::nodeIncludeView(component, "apps/<name>")`, and links `Exports::objects`.
+- **A node that uses the engine** takes the engine's Exports and the `gameengine::Libraries`
+  in its Options, calls the engine's `Exports::use(group)` on its own build group (the engine's
+  view, externals, defines, links) and `libraries->use(group, externals)` for its own, adds its
+  own view with `gameengine::nodeIncludeView(component, "apps/<name>")`, and links
+  `Exports::objects` plus `libraries->link(binary, {GameEngine::externals, externals})` (each
+  library once: both may name imgui).
 - Namespaces are per module (`gpu::`, `assets::`, `cooker::`), not per node.
 
 ## Building

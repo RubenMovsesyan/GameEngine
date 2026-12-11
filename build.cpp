@@ -1,5 +1,7 @@
 #include "buildcpp/build.hpp"
 #include "buildcpp/cuda.hpp"
+#include "recipes/libraries.hpp"
+#include "recipes/toolchain.hpp"
 #include "src/engine/build_recipe.hpp"
 #include "src/apps/cooker/build_recipe.hpp"
 
@@ -11,20 +13,19 @@
 
 int main(int argc, char** argv) {
 	initLog(4096);
-	// GAMEENGINE_SANITIZE=1: AddressSanitizer + UBSan, into .build-asan. GAMEENGINE_SANITIZE=thread:
-	// ThreadSanitizer, into .build-tsan. Separate directories, so switching rebuilds nothing.
-	const char* sanitize_env = std::getenv("GAMEENGINE_SANITIZE");
-	const bool tsan = sanitize_env != nullptr && std::string_view(sanitize_env) == "thread";
-	const std::string sanitize = sanitize_env == nullptr ? "" : tsan ? "-fsanitize=thread" : "-fsanitize=address,undefined";
-	const std::string build_dir = sanitize_env == nullptr ? ".build" : tsan ? ".build-tsan" : ".build-asan";
-	Build build(build_dir, "clang++", argc, argv);
+	// GAMEENGINE_DEBUG=1: -O0. GAMEENGINE_SANITIZE=1: AddressSanitizer + UBSan, into .build-asan;
+	// =thread: ThreadSanitizer, into .build-tsan. Separate directories, so switching rebuilds nothing.
+	gameengine::Toolchain toolchain = gameengine::Toolchain::fromEnvironment();
+	// Interop is optional; sandbox kernels still use nvcc. The Metal build has no CUDA path.
+	const bool metal = gameengine::GameEngine::metal;
+	toolchain.cuda = metal ? std::nullopt : buildcpp::cuda::find();
+	Build build(toolchain.buildDir(), "clang++", argc, argv);
 
-    // Interop is optional; sandbox kernels still use nvcc. The Metal build has no CUDA path.
-    const bool metal = gameengine::GameEngine::metal;
-    const auto toolkit = metal ? std::nullopt : buildcpp::cuda::find();
-    const bool cuda = toolkit.has_value();
-    const std::string cuda_dir = toolkit ? toolkit->root.string() : "";
-    auto engine_build = build.component<gameengine::GameEngine>({.root = ".", .options = {.cuda = toolkit, .optimize = std::getenv("GAMEENGINE_DEBUG") == nullptr, .sanitize = sanitize}});
+    const bool cuda = toolchain.cuda.has_value();
+    const std::string cuda_dir = cuda ? toolchain.cuda->root.string() : "";
+    // Every library under external/, once: the engine and the apps take what they name.
+    const gameengine::Libraries libraries = gameengine::libraries(build, ".", toolchain);
+    auto engine_build = build.component<gameengine::GameEngine>({.root = ".", .options = {.toolchain = toolchain, .libraries = &libraries}});
     BuildGroup& engine = engine_build.group;
 
 	// Each CUDA sandbox's kernels: nvcc compiles them to PTX that the sandbox JIT-loads at
@@ -82,14 +83,12 @@ int main(int argc, char** argv) {
 	        main_object.depends_on(*it->second);
 	    }
 	    Task& exe = engine.addTask(Output(Binary(std::filesystem::absolute(build.buildDir() / "bin" / binary_name))));
-	    for (Task& object : engine_build.objects) {
-	        exe.depends_on(object);
-	    }
+	    engine_build.link(exe);
 	    exe.depends_on(main_object);
 	}
 
 	// Applications (src/apps/<name>): each its own component, built on the engine's exports.
-	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine_build, .bin_dir = std::filesystem::absolute(build.buildDir() / "bin" / "apps")}});
+	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine_build, .libraries = &libraries, .bin_dir = std::filesystem::absolute(build.buildDir() / "bin" / "apps")}});
 
 	build.build();
 

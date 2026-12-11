@@ -58,7 +58,9 @@
     application or library node.</li>
   <li>An application may depend on the engine (and libraries), never on another application.</li>
   <li>Each node declares its dependencies once, in its <code>build_recipe.hpp</code>: the nodes it
-    uses and the <code>external/</code> directories it includes.</li>
+    uses and the <code>external/</code> directories it includes. Each of those is a library in
+    <code>recipes/libraries.hpp</code>, registered once per build; a compiled one (imgui,
+    rapidyaml, bc7enc_rdo) is built once and linked into every binary that names it.</li>
   <li>Includes name their node: <code>#include &lt;engine/gpu/handle.hpp&gt;</code>,
     <code>#include &lt;apps/cooker/...&gt;</code>. So every include says which node it reaches into.</li>
 </ul>
@@ -87,7 +89,7 @@ static constexpr std::array&lt;std::string_view, 8&gt; externals = {
     "VulkanMemoryAllocator/include", // gpu::ResourceAllocator; Vulkan builds only
 };</code></pre>
 
-<footer>Source: <code>build.cpp</code>, <code>src/*/build_recipe.hpp</code>, <code>tools/check_deps.py</code></footer>
+<footer>Source: <code>build.cpp</code>, <code>recipes/</code>, <code>src/*/build_recipe.hpp</code>, <code>tools/check_deps.py</code></footer>
 </main>
 </div>
 </body>

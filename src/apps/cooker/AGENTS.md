@@ -69,7 +69,8 @@ Namespaces: `cooker::`, `cooker::cook::`, `cooker::gui::`, `cooker::preview::`.
   deterministic (same input, same bytes; cooker_test checks both). Bump an encoder's `version`
   when its output changes, and `cook::kCookVersion` when the cook's does.
 - **Adding an encoder:** an EncoderId + name in `cook_settings.hpp`, a file implementing
-  supports()/encode(), a row in `cook/encoder.cpp`'s table, its sources in `build_recipe.hpp`,
+  supports()/encode(), a row in `cook/encoder.cpp`'s table, its library's spec in the repo's
+  `recipes/libraries/` (its sources are compiled there, once) and its name in `externals`,
   and its formats in cooker_test's round trips.
 - cooker_test's PSNR floors sit a few dB under the measured values on purpose: a broken block
   fetch still scores ~37 dB on the 256x256 image, so a loose floor would pass it.

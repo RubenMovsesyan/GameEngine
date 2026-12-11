@@ -1,7 +1,10 @@
 #pragma once
 
-// Include the caller's buildcpp/cuda.hpp before this recipe. A recipe must not
-// pull in its own nested copy of buildcpp.
+// Include the caller's buildcpp/build.hpp and buildcpp/cuda.hpp before this recipe. A recipe
+// must not pull in its own nested copy of buildcpp. The caller registers the libraries first
+// (gameengine::libraries(), recipes/libraries.hpp) and passes them in Options.
+#include "../../recipes/libraries.hpp"
+
 #include <array>
 #include <cstdlib>
 #include <functional>
@@ -32,7 +35,9 @@ struct GameEngine {
 
         // What this node may use (tools/check_deps.py reads these two lists; keep them literal).
         // nodes: other src/ nodes -- none, the engine depends on no node. externals: include
-        // directories under external/ that engine code may #include from.
+        // directories under external/ that engine code may #include from; each is provided by
+        // a library in recipes/libraries.hpp, which gives the include path (and, for imgui,
+        // the objects to link).
         static constexpr std::array<std::string_view, 0> nodes = {};
         static constexpr std::array<std::string_view, 8> externals = {
             "sokol", "sokol/util", "imgui", "devtools", "Eigen", "cgltf", "stb",
@@ -49,48 +54,38 @@ struct GameEngine {
 #endif
 
         struct Options {
-                std::optional<buildcpp::cuda::Toolkit> cuda;
-                // Asserts and sokol's own checks stay on either way. false (-O0) also turns the
-                // Vulkan validation layer on by default (app::Context::Config::vulkan_validation).
-                bool optimize = true;
-                // Compile and link flags: "-fsanitize=address,undefined" (ASan + UBSan) or
-                // "-fsanitize=thread" (TSan). Empty = none.
-                std::string sanitize;
+                // Optimization, sanitizers, CUDA: the same for every component in the build.
+                // optimize = false (-O0) also turns the Vulkan validation layer on by default
+                // (app::Context::Config::vulkan_validation).
+                Toolchain toolchain;
+                // Every library, registered once by the caller (gameengine::libraries()). Must
+                // outlive the build.
+                const Libraries* libraries = nullptr;
         };
         struct Exports {
                 BuildGroup& group;
+                // The engine's own objects, without its libraries' (link() adds both).
                 std::vector<std::reference_wrapper<Task>> objects;
                 // Gives another group what code using the engine needs: the engine's include view
                 // (<engine/...>), its externals' include paths, its defines and flags, and its
-                // links. A node that depends on the engine calls this on its own group, then
-                // links `objects` into its binaries.
+                // links. A node that depends on the engine calls this on its own group.
                 std::function<void(BuildGroup&)> use;
+                // Links the engine into a binary: `objects`, plus the compiled libraries the
+                // engine uses (imgui). A node with libraries of its own links those with
+                // Libraries::link(binary, {GameEngine::externals, Node::externals}) instead of
+                // its own list alone, so a library both name is linked once.
+                std::function<void(Task&)> link;
         };
 
         // Everything a group compiling or linking against engine headers needs (Exports::use).
         static void usage(BuildGroup& group, const Component& component, const Options& options) {
-            group.addCompileFlag("-std=c++23");
-            if (options.optimize) {
-                group.addCompileFlag("-O2");
-            } else {
+            options.toolchain.apply(group);
+            if (!options.toolchain.optimize) {
                 group.addCompileFlag("-DGAMEENGINE_VK_VALIDATION_DEFAULT");
             }
-            group.addCompileFlag("-g");
-            if (!options.sanitize.empty()) {
-                for (const std::string& flag : {options.sanitize, std::string("-fno-omit-frame-pointer")}) {
-                    group.addCompileFlag(flag);
-                    group.addLinkFlag(flag);
-                }
-            }
-            group.addLinkFlag("-std=c++23");
 
             group.addInclude(Include<Direct>(nodeIncludeView(component, "engine"))); // <engine/...>
-            for (std::string_view external : externals) {
-                if (metal && external.starts_with("VulkanMemoryAllocator")) {
-                    continue;
-                }
-                group.addInclude(Include<Direct>(component.source(std::filesystem::path("external") / external)));
-            }
+            options.libraries->use(group, externals);
             group.addLink(Link<Dependency>("pthread"));
 
 #if defined(__APPLE__)
@@ -110,13 +105,16 @@ struct GameEngine {
             group.addLink(Link<Dependency>("dl"));
             group.addLink(Link<Dependency>("m"));
 #endif
-            if (!metal && options.cuda) {
+            if (!metal && options.toolchain.cuda) {
                 group.addCompileFlag("-DGAMEENGINE_CUDA");
-                options.cuda->configureDriver(group);
+                options.toolchain.cuda->configureDriver(group);
             }
         }
 
         static Exports configure(Component& component, const Options& options) {
+            if (options.libraries == nullptr) {
+                throw std::invalid_argument("gameengine: Options::libraries is required (gameengine::libraries(), recipes/libraries.hpp)");
+            }
             std::filesystem::create_directories(component.buildDir() / "shaders");
             BuildGroup& engine = component.addGroup();
             usage(engine, component, options);
@@ -150,11 +148,6 @@ struct GameEngine {
 
             std::vector<std::string> engine_sources = {
                 "src/engine/gpu/handle.cpp",
-
-                "external/imgui/imgui.cpp",
-                "external/imgui/imgui_draw.cpp",
-                "external/imgui/imgui_tables.cpp",
-                "external/imgui/imgui_widgets.cpp",
 
                 "src/engine/graphics/primitives/scene/camera.cpp",
                 "src/engine/graphics/primitives/scene/frustum.cpp",
@@ -223,7 +216,18 @@ struct GameEngine {
                 engine_objects.push_back(task);
             }
 
-            return {engine, std::move(engine_objects), [&component, options](BuildGroup& group) { usage(group, component, options); }};
+            const Libraries* libraries = options.libraries;
+            return {
+                engine,
+                engine_objects,
+                [&component, options](BuildGroup& group) { usage(group, component, options); },
+                [engine_objects, libraries](Task& binary) {
+                    for (Task& object : engine_objects) {
+                        binary.depends_on(object);
+                    }
+                    libraries->link(binary, {externals});
+                },
+            };
         }
 };
 static_assert(BuildRecipe<GameEngine>);

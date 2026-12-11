@@ -16,8 +16,10 @@ struct Cooker {
         static constexpr std::array<std::string_view, 5> externals = {"sokol", "sokol/util", "imgui", "devtools", "bc7enc_rdo"};
 
         struct Options {
-                // The engine this app builds on: its use() and objects (build.component<GameEngine>).
+                // The engine this app builds on: its use() and link() (build.component<GameEngine>).
                 const gameengine::GameEngine::Exports* engine = nullptr;
+                // Every library, registered once by the caller (gameengine::libraries()).
+                const gameengine::Libraries* libraries = nullptr;
                 // Where the binaries go (<build dir>/bin/apps): cooker and cooker_test.
                 std::filesystem::path bin_dir;
         };
@@ -33,9 +35,7 @@ struct Cooker {
             group.addInclude(Include<Direct>(gameengine::nodeIncludeView(component, "apps/cooker"))); // <apps/cooker/...>
 
             // Our own externals' include paths (the engine's come with use()).
-            for (std::string_view external : externals) {
-                group.addInclude(Include<Direct>(component.source(std::filesystem::path("external") / external)));
-            }
+            options.libraries->use(group, externals);
 
             // Cooking itself, no window: linked into the app and into cooker_test.
             const std::vector<std::string> cook_sources = {
@@ -44,10 +44,7 @@ struct Cooker {
                 "src/apps/cooker/cook/bc7enc_rdo_encoder.cpp",
                 "src/apps/cooker/cook/ktx2_writer.cpp",
                 "src/apps/cooker/cook/decode.cpp",
-                "external/bc7enc_rdo/bc7enc.cpp",    // BC7
-                "external/bc7enc_rdo/rgbcx.cpp",     // BC1-5 (we use BC4, BC5), and their decoders
-                "external/bc7enc_rdo/bc7decomp.cpp", // BC7 back to RGBA, to measure the error
-            };
+            }; // + bc7enc_rdo's BC7/BC4/BC5 encoders and decoders, a library (recipes/libraries/)
             // The window.
             const std::vector<std::string> app_sources = {
                 "src/apps/cooker/cooker_main.cpp",
@@ -79,6 +76,8 @@ struct Cooker {
                 for (Task& object : options.engine->objects) {
                     binary.depends_on(object);
                 }
+                // The engine's libraries and ours, each once (both name imgui).
+                options.libraries->link(binary, {gameengine::GameEngine::externals, externals});
                 return binary;
             };
             Task& binary = link("cooker", app_sources);

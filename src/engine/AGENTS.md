@@ -125,7 +125,8 @@ Vulkan-only code** -- `external_buffer`, `cross_semaphore`, `cuda_interop`,
 `sandbox/recorder_test` and `sandbox/render_test` -- until their Metal versions land (`roadmap/metal-backend.md`).
 
 Adding a source file means adding a line to `engine_sources` in `build_recipe.hpp` — there is no
-globbing. Adding a sandbox means adding its entry file to `sandbox_mains` in the root `build.cpp`.
+globbing. Third-party sources never go there: a compiled library is a spec in the repo's
+`recipes/libraries/` and its own component (imgui is one). Adding a sandbox means adding its entry file to `sandbox_mains` in the root `build.cpp`.
 
 Runtime switches (environment, any build): `GAMEENGINE_VK_VALIDATION=0/1` (the Vulkan
 validation layer; off by default because it made frames and uploads several times slower),
@@ -140,10 +141,28 @@ golden image (`sandbox/render_test/golden/`) committed with it.
 
 ## Consumers in other repositories
 
-Other repos build the engine as a buildcpp component: include
-`external/GameEngine/src/engine/build_recipe.hpp` and call
-`build.component<gameengine::GameEngine>({.root = "external/GameEngine", ...})`. The recipe
-puts `src/` on the include path, so engine headers are `#include <engine/gpu/...>`. **Migration
+Other repos build the engine as a buildcpp component: include buildcpp's `build.hpp` and
+`cuda.hpp`, then `external/GameEngine/src/engine/build_recipe.hpp` (it pulls in
+`recipes/libraries.hpp` and `recipes/toolchain.hpp` itself), and:
+
+```cpp
+gameengine::Toolchain toolchain = gameengine::Toolchain::fromEnvironment(); // or set the fields
+toolchain.cuda = buildcpp::cuda::find();                                      // optional
+Build build(toolchain.buildDir(), "clang++", argc, argv);
+const gameengine::Libraries libs = gameengine::libraries(build, "external/GameEngine", toolchain);
+auto engine = build.component<gameengine::GameEngine>({.root = "external/GameEngine",
+                                                       .options = {.toolchain = toolchain, .libraries = &libs}});
+engine.use(my_group);    // <engine/...>, the engine's externals, defines, links
+engine.link(my_binary);  // the engine's objects + the libraries it compiles (imgui)
+```
+
+The recipe puts the engine's include view on the path, so engine headers are
+`#include <engine/gpu/...>`. Code of the consumer's own can use any library with
+`libs.forExternal("rapidyaml/src").use(group)` and link it with
+`libs.link(binary, {GameEngine::externals, my_externals})`. **Migration from before the
+recipes split** (2026-12): `Options{.cuda, .optimize, .sanitize}` became
+`Options{.toolchain, .libraries}`, and linking `engine.objects` alone no longer brings imgui:
+call `engine.link(binary)`. **Migration
 from before the node layout** (HeatingSim's pin, for one): the recipe moved from the repo root
 to `src/engine/build_recipe.hpp`, and every engine include gained the `engine/` prefix
 (`<gpu/handle.hpp>` -> `<engine/gpu/handle.hpp>`).

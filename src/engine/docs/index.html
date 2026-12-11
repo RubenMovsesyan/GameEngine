@@ -149,8 +149,11 @@
 <p>
   No CMake. <code>build.cpp</code> is a C++ program using <code>buildcpp</code> (a git
   submodule) to describe the build directly: the engine's objects (listed in
-  <code>src/engine/build_recipe.hpp</code>) linked into one binary per sandbox under
-  <code>.build/bin/sandbox/</code>. <code>sokol-shdc</code> compiles
+  <code>src/engine/build_recipe.hpp</code>) and the compiled libraries it uses (imgui: a
+  component of its own, from <code>recipes/libraries.hpp</code>, with the same toolchain flags
+  from <code>recipes/toolchain.hpp</code>) linked into one binary per sandbox under
+  <code>.build/bin/engine/</code>. A game builds the engine the same way, with the engine at
+  <code>external/GameEngine</code> (<code>src/engine/AGENTS.md</code>, "Consumers"). <code>sokol-shdc</code> compiles
   <code>src/engine/graphics/shaders/engine.glsl</code> to a generated header at build time, so each
   binary carries its own shaders. An object rebuilds when its source, a header it includes,
   or its compile command changes (buildcpp keeps the command next to each <code>.o</code>).

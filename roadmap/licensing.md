@@ -31,6 +31,7 @@ advice. Revisit before making the repo usable by others or shipping a game.*
 | VulkanMemoryAllocator | MIT | Keep the notice. |
 | Eigen | MPL-2.0 (some files BSD / Apache-2.0 / MINPACK) | Unmodified; we use only `Dense` / `Geometry`. MPL is per file: if we ever modify an Eigen file and distribute it, that file stays MPL and its source must be available. Our code using Eigen is unaffected. The one GNU-license mention in its headers (IncompleteLUT.h) was relicensed to MPL-2.0, and we don't include it. |
 | bc7enc_rdo (cooker only) | MIT or public domain, our choice (bc7enc, rgbcx, bc7decomp); its bc7e.ispc is Apache-2.0 and its LodePNG zlib -- neither compiled | Cooker tool only, never in a game. Keep the notice if the cooker ships. |
+| rapidyaml v0.16.0 (with its bundled c4core) | MIT (both) | Not wired into the build yet: for the engine's project config (`roadmap/project-config.md`). It ships in games, so keep both notices. Its bundled fast_float (MIT, as used) and debugbreak (BSD-2, keep its notice) come along. |
 | sokol-tools-bin (sokol-shdc) | MIT (binaries bundle glslang, SPIRV-Cross, ...) | Build time only; never ships in a game. |
 | buildcpp, devtools | **none** | Ours; see To do 1. |
 

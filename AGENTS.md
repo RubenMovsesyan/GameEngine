@@ -72,9 +72,11 @@ clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
 ./build                                 # every time after
 ./run                                   # build, then launch the engine's model sandbox
 ./run <name> [args]                     # an app (src/apps/<name>) or an engine sandbox (src/engine/sandbox/<name>)
-GAMEENGINE_DEBUG=1 ./build              # -O0, Vulkan validation layer on; the default is -O2 -g with asserts
-GAMEENGINE_SANITIZE=1 ./build           # ASan + UBSan, into .build-asan/ (the normal build is untouched)
-GAMEENGINE_SANITIZE=thread ./build      # ThreadSanitizer, into .build-tsan/ (asset_test only: NVIDIA's driver crashes under TSan)
+./build --debug                         # -O0, Vulkan validation layer on; the default is -O2 -g with asserts
+./build --sanitize address              # ASan + UBSan, into .build-asan/ (the normal build is untouched)
+./build --sanitize thread               # ThreadSanitizer, into .build-tsan/ (asset_test only: NVIDIA's driver crashes under TSan)
+./build help                            # the named targets (buildcpp's TARGETS.md); none yet
+                                        # GAMEENGINE_DEBUG=1 / GAMEENGINE_SANITIZE=1|thread do the same as the flags
 ```
 
 Binaries land in `.build/bin/engine/<sandbox>` and `.build/bin/apps/<app>`. `./build` rebuilds

@@ -499,9 +499,6 @@ parse.
    - The engine's Exports gained `link(binary)`.
 
    *Deferred:*
-   - The `--sanitize` and `--debug` build arguments. The environment variables still work.
-     The arguments come with named targets (0b), because the build directory has to be
-     chosen before `Build` reads its arguments.
    - The sandbox and CUDA logic stays in `build.cpp` until 0c moves the sandboxes.
    - `recipes/toolchain.hpp`, plus `recipes/libraries/` for each external;
    - imgui out of the engine recipe, and bc7enc_rdo out of the cooker's;
@@ -513,6 +510,13 @@ parse.
    since HeatingSim pins the old recipe signature.
 0b. **Named targets in buildcpp.** Built and tested in buildcpp, pushed, then the pin
    bumped. Nothing uses them yet.
+
+   *Done 2026-12-11:*
+   - In buildcpp: `Build::target()`, `selectedTarget()` and `targetArgs()`, bool switches in
+     `defineArg`, and `./build help`. Documented in TARGETS.md and tested by
+     `sh tests/targets.sh` (7 cases).
+   - In the engine: `--debug` and `--sanitize address|thread|none`
+     (`Toolchain::fromArguments` / `defineArgs`).
 0c. **The sandboxes move to `templates/sandboxes/`.** No behaviour changes: the same
    binaries, and `./check gpu` passes as it is.
 1. **IDL toolchain.**

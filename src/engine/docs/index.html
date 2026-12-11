@@ -160,9 +160,9 @@
 </p>
 
 <pre><code>./build                       # or ./run [sandbox] [args]
-GAMEENGINE_DEBUG=1 ./build    # -O0, Vulkan validation layer on by default
-GAMEENGINE_SANITIZE=1 ./build # AddressSanitizer + UBSan, into .build-asan/
-GAMEENGINE_SANITIZE=thread ./build # ThreadSanitizer, into .build-tsan/
+./build --debug               # -O0, Vulkan validation layer on by default (or GAMEENGINE_DEBUG=1)
+./build --sanitize address    # AddressSanitizer + UBSan, into .build-asan/ (or GAMEENGINE_SANITIZE=1)
+./build --sanitize thread     # ThreadSanitizer, into .build-tsan/ (or GAMEENGINE_SANITIZE=thread)
 </code></pre>
 
 <h2 id="check">Checking a change</h2>

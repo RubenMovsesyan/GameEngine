@@ -15,11 +15,14 @@ int main(int argc, char** argv) {
 	initLog(4096);
 	// GAMEENGINE_DEBUG=1: -O0. GAMEENGINE_SANITIZE=1: AddressSanitizer + UBSan, into .build-asan;
 	// =thread: ThreadSanitizer, into .build-tsan. Separate directories, so switching rebuilds nothing.
-	gameengine::Toolchain toolchain = gameengine::Toolchain::fromEnvironment();
+	// The same as --debug / --sanitize address|thread on the command line, which win.
+	gameengine::Toolchain toolchain = gameengine::Toolchain::fromArguments(argc, argv);
 	// Interop is optional; sandbox kernels still use nvcc. The Metal build has no CUDA path.
 	const bool metal = gameengine::GameEngine::metal;
 	toolchain.cuda = metal ? std::nullopt : buildcpp::cuda::find();
 	Build build(toolchain.buildDir(), "clang++", argc, argv);
+	gameengine::Toolchain::defineArgs(build);
+	build.parseArgs();
 
     const bool cuda = toolchain.cuda.has_value();
     const std::string cuda_dir = cuda ? toolchain.cuda->root.string() : "";

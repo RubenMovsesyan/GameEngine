@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game template — Documentation</title>
+<link rel="stylesheet" href="../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="index.html">Game <span>template</span></a>
+  <span class="tag">template · templates/game</span>
+  <a href="../../../docs/index.html">&larr; All docs</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is</a>
+  <a href="#files">The files</a>
+  <a href="#start">Starting a game from it</a>
+  <a href="#check">The outside-in check</a>
+</nav>
+
+<main>
+
+<h1>Game template</h1>
+<p class="lede">
+  A game on the engine, laid out the way a game's own repository is. It builds against the
+  engine as a game does, from outside, and reads its settings from its own project file. Copy
+  it to start a game. In this repo, <code>./check</code> builds and runs it, so the engine
+  can't come to depend on anything only its own repo has.
+</p>
+
+<h2 id="what">What it is</h2>
+<p>The screen fades through the colours in <code>project.yaml</code>'s <code>game:</code>
+section, a section the game defines itself in <code>schema/game.idl</code>. It is small on
+purpose. Each later roadmap step (project-relative assets, cooking, packaging) adds what a
+game needs to it.</p>
+<pre><code>cd templates/game
+./run                              # build, then run
+./run --profile fast               # the fast profile over project.yaml
+./run --set game.fade_seconds=5    # one key
+./run --check-config               # read every section, print what's wrong, no window</code></pre>
+
+<h2 id="files">The files</h2>
+<table>
+  <tr><th>File</th><th>What it is</th></tr>
+  <tr><td><code>build.cpp</code></td><td>The build (buildcpp). It registers the libraries, the engine (<code>gameengine::GameEngine</code>) and the game (<code>gameengine::Game</code>, <code>recipes/game.hpp</code>): sources, the project file baked in, the game's schemas. It also declares what the game's code includes (<code>nodes</code>, <code>externals</code>).</td></tr>
+  <tr><td><code>engine.hpp</code></td><td>Where the engine is: the <code>#include</code>s of its recipes, and <code>kEngineRoot</code>. The only file that changes when the engine moves.</td></tr>
+  <tr><td><code>project.yaml</code></td><td>Every setting, by section (<a href="../../../src/engine/docs/config/project.html">project file</a>). The engine's sections are defined in the engine's <code>engine.idl</code>.</td></tr>
+  <tr><td><code>schema/game.idl</code></td><td>The game's own sections (optional), read as <code>game::Game</code> through <code>&lt;idl/game.hpp&gt;</code>.</td></tr>
+  <tr><td><code>src/main.cpp</code></td><td>The game: an <code>app::Application</code> whose State reads <code>game:</code> from the project.</td></tr>
+  <tr><td><code>run</code></td><td>Builds, then runs <code>.build/bin/game</code> with any arguments.</td></tr>
+</table>
+
+<h2 id="start">Starting a game from it</h2>
+<ol>
+  <li>Copy <code>templates/game/</code> into a new repository.</li>
+  <li><code>git submodule add &lt;engine repo&gt; external/GameEngine</code> (and
+    <code>git submodule update --init --recursive</code>).</li>
+  <li>In <code>engine.hpp</code>, replace <code>../../</code> with
+    <code>external/GameEngine/</code>, and <code>kEngineRoot</code> with
+    <code>"external/GameEngine"</code>.</li>
+  <li><code>clang++ -std=c++23 build.cpp -o build &amp;&amp; ./run</code>.</li>
+</ol>
+<p>Everything the game writes stays in its own repository, under <code>.build/</code>. The
+engine checkout is never written to.</p>
+
+<h2 id="check">The outside-in check</h2>
+<ul>
+  <li><code>./check</code> builds the template in its own directory, with the engine at
+    <code>../..</code>, into <code>templates/game/.build/</code> (ignored), then runs
+    <code>--check-config</code>. The first run compiles the engine a second time there.</li>
+  <li><code>./check gpu</code> also runs the game for 60 frames with the <code>fast</code>
+    profile.</li>
+  <li><code>tools/check_deps.py</code> checks the game's includes against the
+    <code>nodes</code>/<code>externals</code> lists in its <code>build.cpp</code>.</li>
+</ul>
+
+<footer>Source: <code>templates/game/</code>, <code>recipes/game.hpp</code></footer>
+</main>
+</div>
+</body>
+</html>

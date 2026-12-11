@@ -3,7 +3,9 @@
 
 A node is a directory under src/ with a build_recipe.hpp (src/engine, src/apps/cooker, ...), or a
 project under templates/ with a recipe.hpp (templates/sandboxes: it uses the engine the way a
-game does, and includes its own files as <sandboxes/...>). Its recipe declares, as literal lists:
+game does, and includes its own files as <sandboxes/...>), or failing that a build.cpp (a game,
+templates/game: its lists sit in its build script, as they would in a game's own repo). Its
+recipe declares, as literal lists:
 
     static constexpr std::array<std::string_view, N> nodes = {"engine"};       // nodes it uses
     static constexpr std::array<std::string_view, N> externals = {"stb", ...}; // dirs under external/
@@ -68,7 +70,11 @@ def find_nodes(root: Path) -> "list[Node]":
     recipes = sorted((root / "src").rglob("build_recipe.hpp"))
     templates = root / "templates"
     if templates.is_dir():
-        recipes += sorted(p / "recipe.hpp" for p in templates.iterdir() if (p / "recipe.hpp").is_file())
+        for project in sorted(p for p in templates.iterdir() if p.is_dir()):
+            for name in ("recipe.hpp", "build.cpp"):
+                if (project / name).is_file():
+                    recipes.append(project / name)
+                    break
     return [Node(root, r) for r in recipes]
 
 
@@ -129,7 +135,10 @@ def check(root: Path) -> list[str]:
                 problems.append(f"{rel(node.recipe)}: declares external `{ext}`, which is not a directory under external/")
         for literal in LITERAL.findall(node.recipe_text):
             inside = literal == node.home or literal.startswith(f"{node.home}/")
-            if (literal.startswith("src/") or literal.startswith("templates/")) and not inside:
+            # A template's own paths may be relative to its own root (a game's "src/main.cpp"):
+            # only repo paths into templates/ say anything there.
+            repo_path = literal.startswith("templates/") or (literal.startswith("src/") and node.kind != "templates")
+            if repo_path and not inside:
                 problems.append(f"{rel(node.recipe)}: source path `{literal}` is outside the node")
 
     # Every include.
@@ -195,6 +204,10 @@ def self_test() -> int:
         "templates/t/util.hpp": "",
         "templates/t/.build/generated.cpp": "#include <apps/a/main.hpp>\n",
         "templates/stray/x.cpp": "",
+        "templates/g/build.cpp": 'static constexpr std::array<std::string_view, 1> nodes = {"engine"};\n'
+        'static constexpr std::array<std::string_view, 0> externals = {};\n'
+        'auto s = "src/main.cpp";\n',
+        "templates/g/src/main.cpp": "#include <engine/a.hpp>\n#include <bad.h>\n",
     }
     expected = {
         "src/apps/a/build_recipe.hpp: `apps/a` declares the app `apps/b`; nothing depends on an app",
@@ -209,6 +222,7 @@ def self_test() -> int:
         "src/libs/l/build_recipe.hpp: `libs/l` declares the template `templates/t`; nothing depends on a template",
         "templates/t/recipe.hpp: source path `templates/u/b.cpp` is outside the node",
         "templates/t/a.cpp:4: templates/t -> apps/a (apps/a/main.hpp), not declared in templates/t/recipe.hpp",
+        "templates/g/src/main.cpp:2: templates/g -> external/bad (bad.h), not declared in templates/g/build.cpp",
         "templates/stray/x.cpp: belongs to no node (no build_recipe.hpp above it under src/, no recipe.hpp for its templates/ project)",
     }
     with tempfile.TemporaryDirectory() as tmp:

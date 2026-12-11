@@ -3,10 +3,11 @@
 #
 #   ./check              the node dependency check (tools/check_deps.py), the IDL compiler's tests
 #                        (tools/idl), build, asset_test, config_test and cooker_test, and all three
-#                        again under ASan + UBSan and under ThreadSanitizer (no window;
+#                        again under ASan + UBSan and under ThreadSanitizer; then the game template
+#                        built in place and its project file checked (no window;
 #                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
 #                        allocator)
-#   ./check gpu          + render_test (image vs. golden), asset_stress and the apps (each opens,
+#   ./check gpu          + render_test (image vs. golden), the game template (60 frames), asset_stress and the apps (each opens,
 #                        cooks one image through the window and quits: cooker), normal and ASan, and
 #                        asset_stress --churn under the Vulkan validation layer (fails on any
 #                        validation or synchronization message: a GPU resource freed too early)
@@ -96,6 +97,17 @@ deps() {
 	run python3 -m unittest discover -s tools/idl -q
 }
 
+# The game template (templates/game), from the outside in: built in its own directory against
+# the engine at ../.. the way a game builds against external/GameEngine, into its own .build/
+# (the first time compiles the engine again there). Then its project file, read with every
+# section it knows. No window.
+GAME=templates/game/.build/bin/game
+game_template() {
+	step "game template: build in place (templates/game, --engine ../..), check its project file"
+	(cd templates/game && { [ -x ./build ] || clang++ -std=c++23 build.cpp -o build; } && ./build -j "$JOBS")
+	run "$GAME" --check-config
+}
+
 quick() {
 	deps
 	build_all
@@ -114,6 +126,7 @@ quick() {
 	run .build/bin/apps/cooker_test
 	run .build-asan/bin/apps/cooker_test
 	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 .build-tsan/bin/apps/cooker_test
+	game_template
 }
 
 gpu() {
@@ -127,6 +140,8 @@ gpu() {
 	else
 		step "render_test: not built on this platform (needs gpu::BufferReadback), skipped"
 	fi
+	step "game template: 60 frames, the fast profile"
+	run "$GAME" --profile fast --frames 60
 	step "asset_stress: 200 models, 256px"
 	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2
 	step "asset_stress: 200 models, 256px, Threading::OwnThread"

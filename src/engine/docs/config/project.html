@@ -97,7 +97,9 @@ An unknown profile is an error that lists the file's profiles.</p>
     on the program's own code. <code>Application</code> puts it in
     <code>Context::Config::project</code>, so <code>./run</code> works from any directory.</li>
 </ol>
-<p>None of these: no project, and every section is its defaults. It never searches up the
+<p>A game's build bakes the path in with <code>gameengine::Game</code>'s <code>.project</code>
+(<code>recipes/game.hpp</code>; <a href="../../../../templates/game/docs/index.html">the game
+template</a>). None of these: no project, and every section is its defaults. It never searches up the
 directory tree, because from inside <code>external/GameEngine/</code> that would find the
 engine's own files.</p>
 

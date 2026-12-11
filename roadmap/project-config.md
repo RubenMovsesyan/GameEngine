@@ -576,6 +576,21 @@ parse.
    - a `./check` step that builds the template in place (`--engine ../..`) and runs it.
 
    Every later step adds to that run.
+
+   *Done 2026-12-11* (templates/game/docs/index.html):
+   - `templates/game/`: `build.cpp`, `engine.hpp`, `project.yaml`, `schema/game.idl`,
+     `src/main.cpp`, `run`, `.gitignore`, AGENTS.md and docs.
+   - `engine.hpp` is the only place the engine's location is spelled: the recipes' `#include`s
+     and `kEngineRoot`. That's what the plan called `engine_path.hpp`. `--engine` still
+     overrides the root.
+   - `gameengine::Game` (`recipes/game.hpp`) is a component, where the plan had a
+     `game()` function. It covers the plan's `project()` too: it bakes the project path in and
+     generates the game's schemas. The tools' half of `project()` waits for the packager
+     (step 7).
+   - The game's `--check-config` reads every section it knows, with no window. `./check` runs
+     it after building the template in place; `./check gpu` also runs 60 frames.
+   - `check_deps.py`: a template with no `recipe.hpp` declares its lists in `build.cpp`, and
+     its own paths (`src/main.cpp`) are relative to its root.
 4. **Project-relative asset names** in AssetLibrary. The sandboxes move over.
 5. **`libs/cook`** split out of the cooker, with no change in behaviour: `cooker_test`
    passes as it is.

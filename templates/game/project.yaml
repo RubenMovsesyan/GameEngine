@@ -1,0 +1,17 @@
+# The game's project file: every setting, by section. Its path is baked into the game by the
+# build; --project <file> picks another, --profile <name> lays a profile over it, and
+# --set key.path=value sets one key last.
+#
+# The engine's sections are defined (keys, defaults, ranges) in the engine's
+# src/engine/config/schema/engine.idl; the game's own in schema/game.idl.
+
+game:
+  colors:
+    - { r: 0.05, g: 0.05, b: 0.10 }
+    - { r: 0.10, g: 0.30, b: 0.50 }
+    - { r: 0.40, g: 0.15, b: 0.30 }
+  fade_seconds: 2
+
+profiles:
+  fast:                     # ./run --profile fast
+    game: { fade_seconds: 0.25 }

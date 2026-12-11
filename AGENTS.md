@@ -10,7 +10,7 @@ node's own `AGENTS.md` before working in it — this file covers only what spans
 build.cpp      the build script, C++23: a toolchain, the libraries, then the node recipes into binaries
 recipes/       build recipes shared by every build (ours, or a game's with the engine at
                external/GameEngine): toolchain.hpp (flags), idl.hpp (config schemas into C++
-               for any component), libraries.hpp (every library under
+               for any component), game.hpp (a game's binary), libraries.hpp (every library under
                external/, registered once; compiled ones -- imgui, rapidyaml, bc7enc_rdo -- are
                components of their own, specs in libraries/)
 buildcpp/      git submodule, the build system (build.hpp)
@@ -23,8 +23,10 @@ tools/         helper scripts (idl/: the config schema compiler, IDL -> C++, see
                perf_compare.py, used by ./check perf; fetch_test_assets.py)
 check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
-templates/     projects that use the engine the way a game does, each with a recipe.hpp and a
-               standalone build.cpp: sandboxes/ (the engine's test and demo executables)
+templates/     projects that use the engine the way a game does, each with a standalone
+               build.cpp: sandboxes/ (the engine's test and demo executables, recipe.hpp) and
+               game/ (a game as its own repo lays it out: copy it to start one; ./check builds
+               it in place, the outside-in check)
 src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
   apps/<name>/ application nodes, each built on the engine:
@@ -95,7 +97,8 @@ mirror source paths into `.build/`.
 ## Checking a change
 
 ```sh
-./check               # dependency check, IDL tests, build + ASan + TSan builds, asset_test, config_test and cooker_test in all three (no window, seconds)
+./check               # dependency check, IDL tests, build + ASan + TSan builds, asset_test, config_test and cooker_test in all three,
+                      #   the game template built in place (no window, seconds once built)
 ./check gpu           # + render_test and asset_stress (both threading modes), normal and ASan, and
                       #   asset_stress --churn under Vulkan validation (fails on any message) (~90 s)
 ./check perf --save   # before a change: keep this build as the perf reference (.perf/)

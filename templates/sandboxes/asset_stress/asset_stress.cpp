@@ -14,7 +14,7 @@
 #include <engine/graphics/renderers/deferred_renderer.hpp>
 #include <engine/scene/draw.hpp>
 
-#include <engine/sandbox/common/generated_assets.hpp>
+#include <libs/testing/generated_assets.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -189,8 +189,8 @@ Stress::Stress(app::Context& app) : assets(libraryConfig(app)) {
     dir = fs::temp_directory_path() / ("asset_stress_" + std::to_string(Clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     for (u32 i = 0; i < models; i++) {
-        sandbox::writeModel(dir, i);
-        sandbox::writeTga(dir / ("t" + std::to_string(i) + ".tga"), texture, i);
+        testing::writeModel(dir, i);
+        testing::writeTga(dir / ("t" + std::to_string(i) + ".tga"), texture, i);
     }
 
     renderer.emplace();

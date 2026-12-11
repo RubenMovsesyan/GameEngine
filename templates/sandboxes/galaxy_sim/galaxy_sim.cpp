@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <vector>
@@ -296,8 +297,8 @@ void simWorker(app::Context& app, Sandbox*& sptr) {
 
     CUmodule module = nullptr;
     Kernels k;
-    if (cuModuleLoad(&module, ".build/cuda/galaxy_sim.ptx") != CUDA_SUCCESS || !loadKernels(module, k)) {
-        RLOG(LL_ERROR, "galaxy_sim: failed to load galaxy_sim.ptx");
+    if (cuModuleLoad(&module, (std::filesystem::read_symlink("/proc/self/exe").parent_path() / "galaxy_sim.ptx").c_str()) != CUDA_SUCCESS || !loadKernels(module, k)) {
+        RLOG(LL_ERROR, "galaxy_sim: failed to load galaxy_sim.ptx (next to the executable)");
         s.shared->detachCuda();
         return;
     }

@@ -1,7 +1,8 @@
 # engine (src/engine/)
 
-The game engine node: independent modules, each its own namespace and directory, plus
-`sandbox/` with the executables that exercise them. Repository-wide rules (the node layout,
+The game engine node: independent modules, each its own namespace and directory. The
+executables that exercise them live outside the node, in `templates/sandboxes/` (their own
+AGENTS.md): a project that uses the engine the way a game does. Repository-wide rules (the node layout,
 the dependency rule, building, `./check`) are in the root `AGENTS.md`; this file is about the
 engine itself.
 
@@ -34,8 +35,6 @@ assets/     AssetLibrary (handles, scopes, budgets, hot reload), JobPool + built
 app/        Application<State> (owns the State + frame loop) over Context (window, input, workers)
 utils/      small shared helpers (Display concept, VideoEncoder: frames -> ffmpeg, FrameHooks:
             per-frame work run before the State's frame())
-sandbox/    test executables, built to .build/bin/engine/<name> (sandbox/common/: generated
-            test assets shared between them)
 docs/       one HTML page per class/concept, plus index.html (the engine overview)
 ```
 
@@ -122,11 +121,11 @@ tools; `build_recipe.hpp` switches on `__APPLE__`: Metal/MetalKit/QuartzCore/Coc
 `osx_arm64` sokol-shdc, `metal_macos` shaders, no CUDA. **The Metal build leaves out the
 Vulkan-only code** -- `external_buffer`, `cross_semaphore`, `cuda_interop`,
 `shared_instance_buffer`, `buffer_readback`, and so `graphics::Recorder`,
-`sandbox/recorder_test` and `sandbox/render_test` -- until their Metal versions land (`roadmap/metal-backend.md`).
+`templates/sandboxes/recorder_test` and `render_test` -- until their Metal versions land (`roadmap/metal-backend.md`).
 
 Adding a source file means adding a line to `engine_sources` in `build_recipe.hpp` — there is no
 globbing. Third-party sources never go there: a compiled library is a spec in the repo's
-`recipes/libraries/` and its own component (imgui is one). Adding a sandbox means adding its entry file to `sandbox_mains` in the root `build.cpp`.
+`recipes/libraries/` and its own component (imgui is one). Sandboxes are added in `templates/sandboxes/recipe.hpp`.
 
 Runtime switches (environment, any build): `GAMEENGINE_VK_VALIDATION=0/1` (the Vulkan
 validation layer; off by default because it made frames and uploads several times slower),
@@ -137,7 +136,7 @@ keeps VMA but uploads everything on the frame thread again, and the default `upl
 back from 0.5 to 2 ms). **TODO: Metal** has no worker uploads yet (`roadmap/async-gpu-upload.md` step 7).
 
 A change that alters the picture on purpose needs `./run render_test --update` and the new
-golden image (`sandbox/render_test/golden/`) committed with it.
+golden image (`templates/sandboxes/render_test/golden/`) committed with it.
 
 ## Consumers in other repositories
 
@@ -234,11 +233,11 @@ Resources sharing a name across programs must share a binding. Use the generated
   the CPU on sokol's queue after the commit (3 frames in flight) -> `utils::VideoEncoder`
   pipes it to ffmpeg. No CUDA. ffmpeg is checked at construction (`RLOG(LL_FATAL)` if
   missing). Drive the simulation by `frameTime()` while recording so the video is real time
-  regardless of render speed. `sandbox/recorder_test` records a known colour sequence.
+  regardless of render speed. `templates/sandboxes/recorder_test` records a known colour sequence.
 - **CUDA is optional** (`build.cpp` probes `CUDA_PATH` / `/opt/cuda`). When present it
   defines `GAMEENGINE_CUDA`, links `libcuda` (Driver API only — no `nvcc`, no `libcudart`
-  in the engine), and builds `sandbox/cuda_points_test` (its kernel is `nvcc --ptx`'d and
-  JIT-loaded at runtime). `gpu/cuda_interop.*` is fully `#ifdef GAMEENGINE_CUDA`.
+  in the engine), and the sandboxes recipe builds `cuda_points_test` and `galaxy_sim` (their kernels are
+  `nvcc --ptx`'d next to the binary and JIT-loaded at runtime). `gpu/cuda_interop.*` is fully `#ifdef GAMEENGINE_CUDA`.
 - `gpu::nativeHandle(sg_buffer)` is now filled on Vulkan too (via the fork). See
   `gpu/external_buffer.*`, `cross_semaphore.*`, `cuda_interop.*`,
   `shared_instance_buffer.*` for the zero-copy CUDA interop + cross-API timeline-semaphore

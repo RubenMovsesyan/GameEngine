@@ -498,8 +498,7 @@ parse.
    - Node recipes look their `externals` up by name, so `check_deps.py` needed no change.
    - The engine's Exports gained `link(binary)`.
 
-   *Deferred:*
-   - The sandbox and CUDA logic stays in `build.cpp` until 0c moves the sandboxes.
+   *As planned:*
    - `recipes/toolchain.hpp`, plus `recipes/libraries/` for each external;
    - imgui out of the engine recipe, and bc7enc_rdo out of the cooker's;
    - rapidyaml added here, built by nothing yet;
@@ -519,6 +518,17 @@ parse.
      (`Toolchain::fromArguments` / `defineArgs`).
 0c. **The sandboxes move to `templates/sandboxes/`.** No behaviour changes: the same
    binaries, and `./check gpu` passes as it is.
+
+   *Done 2026-12-11:*
+   - `templates/sandboxes/` holds `recipe.hpp`, a standalone `build.cpp`, an AGENTS.md and
+     docs. The binaries land in `.build/bin/sandboxes/`.
+   - Each CUDA sandbox's PTX sits next to its binary and is loaded from there.
+   - `generated_assets.hpp` moved to a new lib node, `src/libs/testing/`. cooker_test uses it
+     too, and an app may not include a template.
+   - `check_deps.py` treats `templates/*` as nodes that nothing may depend on (13 self-test
+     cases).
+   - The standalone build was built and run once (asset_test passed). `./check` doesn't
+     build it standalone: the game template (step 3) covers that.
 1. **IDL toolchain.**
    - `tools/idl` (parse and gen_cpp), with its tests in `./check`;
    - a `gameengine::project()` recipe helper that runs it into the caller's `.build/`.

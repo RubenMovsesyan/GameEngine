@@ -16,7 +16,7 @@
 
 #include <stb_image.h>
 
-#include <engine/sandbox/common/generated_assets.hpp>
+#include <libs/testing/generated_assets.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -30,10 +30,10 @@
 // Renders a fixed scene with the DeferredRenderer and compares the frame with a saved image, so a
 // change that alters what is drawn shows up as a failure.
 //
-//   ./run render_test             compare with src/engine/sandbox/render_test/golden/<scene>.png
+//   ./run render_test             compare with templates/sandboxes/render_test/golden/<scene>.png
 //   ./run render_test --update    save this frame as the new golden image
 //
-// The scene: a 3 x 3 grid of generated textured models (src/engine/sandbox/common/generated_assets.hpp)
+// The scene: a 3 x 3 grid of generated textured models (src/libs/testing/generated_assets.hpp)
 // under the default sky and sun, from a fixed camera, nothing animated. The frame is captured
 // with graphics::Recorder (Vulkan only). A pixel differs when a channel is off by more than
 // kChannelTolerance; the test fails when more than kMaxDifferingFraction of pixels differ, and
@@ -91,8 +91,8 @@ RenderTest::RenderTest(app::Context& app) : assets(app.frameHooks()) {
     dir = fs::temp_directory_path() / ("render_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     for (u32 i = 0; i < kModels; i++) {
-        sandbox::writeModel(dir, i);
-        sandbox::writeTga(dir / ("t" + std::to_string(i) + ".tga"), 64, i);
+        testing::writeModel(dir, i);
+        testing::writeTga(dir / ("t" + std::to_string(i) + ".tga"), 64, i);
     }
 
     renderer.emplace();

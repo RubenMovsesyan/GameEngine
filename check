@@ -24,9 +24,9 @@ MODE=${1:-quick}
 
 [ -x ./build ] || clang++ -std=c++23 build.cpp -o build
 JOBS=$(getconf _NPROCESSORS_ONLN)
-BIN=.build/bin/engine
-ASAN_BIN=.build-asan/bin/engine
-TSAN_BIN=.build-tsan/bin/engine
+BIN=.build/bin/sandboxes
+ASAN_BIN=.build-asan/bin/sandboxes
+TSAN_BIN=.build-tsan/bin/sandboxes
 
 step() { printf '\n== %s\n' "$*"; }
 # Runs a sandbox; prints only its own output (sokol's log lines start with '['), and stops the
@@ -134,8 +134,8 @@ gpu() {
 	# BC7 result, then quits 60 frames after the last job.
 	step "apps: cooker (list, select, cook, 60 frames), normal and ASan + UBSan"
 	cooked_dir=$(mktemp -d)
-	run .build/bin/apps/cooker --root src/engine/sandbox --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
-	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root src/engine/sandbox --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run .build/bin/apps/cooker --root templates/sandboxes --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root templates/sandboxes --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
 	run test -s "$cooked_dir/model_test/test_assets/smile.jpg@srgb.ktx2"
 	rm -rf "$cooked_dir"
 	# Evict and reload while drawing: catches GPU memory freed or reused while a frame still uses it.

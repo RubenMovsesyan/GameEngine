@@ -21,6 +21,8 @@ tools/         helper scripts (check_deps.py: the dependency rule, run by ./chec
                perf_compare.py, used by ./check perf; fetch_test_assets.py)
 check          the test command: ./check, ./check gpu, ./check perf
 run            build, then launch an app or an engine sandbox
+templates/     projects that use the engine the way a game does, each with a recipe.hpp and a
+               standalone build.cpp: sandboxes/ (the engine's test and demo executables)
 src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
   apps/<name>/ application nodes, each built on the engine:
@@ -71,7 +73,7 @@ apps/*  ──►  libs/*  ──►  engine  ──►  external/*
 clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
 ./build                                 # every time after
 ./run                                   # build, then launch the engine's model sandbox
-./run <name> [args]                     # an app (src/apps/<name>) or an engine sandbox (src/engine/sandbox/<name>)
+./run <name> [args]                     # an app (src/apps/<name>) or an engine sandbox (templates/sandboxes/<name>)
 ./build --debug                         # -O0, Vulkan validation layer on; the default is -O2 -g with asserts
 ./build --sanitize address              # ASan + UBSan, into .build-asan/ (the normal build is untouched)
 ./build --sanitize thread               # ThreadSanitizer, into .build-tsan/ (asset_test only: NVIDIA's driver crashes under TSan)
@@ -79,7 +81,7 @@ clang++ -std=c++23 build.cpp -o build   # once, to bootstrap
                                         # GAMEENGINE_DEBUG=1 / GAMEENGINE_SANITIZE=1|thread do the same as the flags
 ```
 
-Binaries land in `.build/bin/engine/<sandbox>` and `.build/bin/apps/<app>`. `./build` rebuilds
+Binaries land in `.build/bin/sandboxes/<sandbox>` and `.build/bin/apps/<app>`. `./build` rebuilds
 itself when `build.cpp` or `buildcpp/build.hpp` changes, and writes `compile_commands.json`.
 An object rebuilds when its source, an included header, or its compile command (flags,
 defines, include paths) changes; buildcpp keeps each object's command in `<object>.o.cmd`.

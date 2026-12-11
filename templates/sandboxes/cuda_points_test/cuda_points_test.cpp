@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <random>
 #include <thread>
@@ -130,9 +131,9 @@ void simWorker(app::Context& app, Sandbox*& sptr) {
 
     CUmodule module = nullptr;
     CUfunction integrate = nullptr;
-    if (cuModuleLoad(&module, ".build/cuda/cuda_points_test.ptx") != CUDA_SUCCESS ||
+    if (cuModuleLoad(&module, (std::filesystem::read_symlink("/proc/self/exe").parent_path() / "cuda_points_test.ptx").c_str()) != CUDA_SUCCESS ||
         cuModuleGetFunction(&integrate, module, "integrate") != CUDA_SUCCESS) {
-        RLOG(LL_ERROR, "cuda_points_test: failed to load cuda_points_test.ptx");
+        RLOG(LL_ERROR, "cuda_points_test: failed to load cuda_points_test.ptx (next to the executable)");
         s.shared->detachCuda();
         return;
     }

@@ -130,14 +130,14 @@ if (done) {
     <code>Config::on_frame</code> takes the frames instead.</li>
   <li><code>on_frame</code> receives each frame&rsquo;s pixels (width &times; height &times; 4 bytes, top
     row first), up to three frames after it was presented; <code>finish()</code> delivers the
-    rest. <code>src/engine/sandbox/render_test</code> uses it to compare a rendered frame with a saved image.</li>
+    rest. <code>templates/sandboxes/render_test</code> uses it to compare a rendered frame with a saved image.</li>
   <li><strong>No CUDA.</strong> The readback is plain Vulkan on sokol's queue.</li>
   <li>It renders once per frame at the video size and shows that same image, rather than
     rendering twice. A renderer that rebuilds targets on a size change won't thrash.</li>
   <li>Three frames are in flight; <code>present()</code> only waits on the GPU if the CPU
     (encoding) falls three frames behind.</li>
   <li>Width and height must be even (H.264 with 4:2:0 chroma).</li>
-  <li><code>src/engine/sandbox/recorder_test</code> records a known sequence of colours
+  <li><code>templates/sandboxes/recorder_test</code> records a known sequence of colours
     (<code>./run recorder_test --out x.mp4</code>); decode it to check frame count and order.</li>
 </ul>
 

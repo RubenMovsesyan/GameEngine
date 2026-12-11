@@ -12,7 +12,7 @@ struct Cooker {
         static constexpr std::string_view id = "cooker";
 
         // What this node may use (tools/check_deps.py reads these two lists; keep them literal).
-        static constexpr std::array<std::string_view, 1> nodes = {"engine"};
+        static constexpr std::array<std::string_view, 2> nodes = {"engine", "libs/testing"}; // libs/testing: cooker_test only
         static constexpr std::array<std::string_view, 5> externals = {"sokol", "sokol/util", "imgui", "devtools", "bc7enc_rdo"};
 
         struct Options {
@@ -33,6 +33,7 @@ struct Cooker {
             BuildGroup& group = component.addGroup();
             options.engine->use(group); // <engine/...>, the engine's externals, defines, links
             group.addInclude(Include<Direct>(gameengine::nodeIncludeView(component, "apps/cooker"))); // <apps/cooker/...>
+            group.addInclude(Include<Direct>(gameengine::nodeIncludeView(component, "libs/testing"))); // <libs/testing/...>, for cooker_test
 
             // Our own externals' include paths (the engine's come with use()).
             options.libraries->use(group, externals);

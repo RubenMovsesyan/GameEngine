@@ -53,5 +53,5 @@ Don't bundle libcuda.
   ffmpeg binary with a game would bring its LGPL/GPL terms. Recording is a dev tool, so don't.
 - **Assets** (textures, models, fonts, audio) often have stricter licenses than code, including
   CC licenses that forbid commercial use. Check each one that goes into a paid game. Today the
-  only tracked asset is `src/engine/sandbox/render_test/golden/deferred_grid.png`, rendered by
+  only tracked asset is `templates/sandboxes/render_test/golden/deferred_grid.png`, rendered by
   the engine itself.

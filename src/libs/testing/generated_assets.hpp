@@ -1,7 +1,7 @@
 #pragma once
-// Asset files generated on the fly, shared by the sandboxes that need many distinct models
-// without checking any into the repo (asset_stress, render_test). Deterministic: the same id
-// always writes the same bytes.
+// Asset files generated on the fly, for tests that need many distinct models or images without
+// checking any into the repo: the sandboxes (asset_stress, render_test) and cooker_test.
+// Deterministic: the same id always writes the same bytes.
 
 #include <common.h>
 
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace sandbox {
+namespace testing {
 
 inline constexpr u32 kGrid = 48; // quads per side of each generated mesh
 
@@ -74,4 +74,4 @@ inline void writeModel(const std::filesystem::path& dir, u32 id) {
         << R"(,"byteLength":)" << index_bytes << R"(}],"buffers":[{"byteLength":)" << vertex_bytes + index_bytes << R"(,"uri":")" << name << R"(.bin"}]})";
 }
 
-} // namespace sandbox
+} // namespace testing

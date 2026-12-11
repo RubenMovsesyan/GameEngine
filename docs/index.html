@@ -16,6 +16,8 @@
   <h4>nodes</h4>
   <a href="../src/engine/docs/index.html">engine</a>
   <a href="../src/apps/cooker/docs/index.html">apps/cooker</a>
+  <a href="../src/libs/testing/docs/index.html">libs/testing</a>
+  <a href="../templates/sandboxes/docs/index.html">templates/sandboxes</a>
 
   <h4>this page</h4>
   <a href="#nodes">Nodes</a>
@@ -36,7 +38,7 @@
 
 <div class="box">
   <div class="name">engine &mdash; src/engine/</div>
-  <div class="desc">The game engine: <code>gpu</code>, <code>graphics</code>, <code>assets</code>, <code>scene</code>, <code>app</code>, <code>utils</code>, plus its test executables in <code>sandbox/</code>. Self-contained: depends on no other node. <a href="../src/engine/docs/index.html">Engine docs</a>.</div>
+  <div class="desc">The game engine: <code>gpu</code>, <code>graphics</code>, <code>assets</code>, <code>scene</code>, <code>app</code>, <code>utils</code>. Self-contained: depends on no other node. <a href="../src/engine/docs/index.html">Engine docs</a>.</div>
 </div>
 
 <div class="box">
@@ -45,9 +47,19 @@
 </div>
 
 <p>
-  Applications live under <code>src/apps/&lt;name&gt;/</code>. Code shared by several applications
-  but not part of the engine would go under <code>src/libs/&lt;name&gt;/</code> (none yet).
+  Applications live under <code>src/apps/&lt;name&gt;/</code>. Code shared by several nodes but
+  not part of the engine goes under <code>src/libs/&lt;name&gt;/</code>.
 </p>
+
+<div class="box">
+  <div class="name">libs/testing &mdash; src/libs/testing/</div>
+  <div class="desc">Test scaffolding shared by the sandboxes and cooker_test: generated test assets. Header only, uses no node. <a href="../src/libs/testing/docs/index.html">testing docs</a>.</div>
+</div>
+
+<div class="box">
+  <div class="name">templates/sandboxes &mdash; templates/sandboxes/</div>
+  <div class="desc">The engine's test and demo executables, as a project using the engine the way a game does: <code>recipe.hpp</code>, and a standalone <code>build.cpp</code>. Nothing may depend on a template. <a href="../templates/sandboxes/docs/index.html">Sandboxes docs</a>.</div>
+</div>
 
 <h2 id="rule">The dependency rule</h2>
 
@@ -71,7 +83,7 @@
   <tr><th>Layer</th><th>What it catches</th></tr>
   <tr><td><code>AGENTS.md</code> (repo root and each node)</td><td>Guidance: the rule, and each node's purpose and what it may use.</td></tr>
   <tr><td>Include views (the build)</td><td>A node's group never has <code>src/</code> on its include path. It gets <code>.build/&lt;component&gt;/views/&lt;node&gt;/</code>, a directory holding one symlink, <code>&lt;node&gt; &rarr; src/&lt;node&gt;</code>, plus the views of the nodes it uses (via the engine recipe's <code>Exports::use</code>). The engine has no other view, so an engine file including <code>&lt;apps/...&gt;</code> doesn't compile.</td></tr>
-  <tr><td><code>tools/check_deps.py</code> (first step of <code>./check</code>)</td><td>Every <code>#include</code> in every node, relative <code>../</code> paths included, must resolve to the node itself, a node it declares, an <code>external/</code> directory it declares, or nothing in the repository (system and generated headers). Also: the engine declares no nodes, nothing declares an app, every file under <code>src/</code> belongs to a node, a recipe's <code>src/</code> paths stay inside its node. Prints <code>file:line: engine -&gt; apps/cooker (...)</code> and fails. It runs a self-test with planted violations first, so a checker that stopped catching anything fails too.</td></tr>
+  <tr><td><code>tools/check_deps.py</code> (first step of <code>./check</code>)</td><td>Every <code>#include</code> in every node, relative <code>../</code> paths included, must resolve to the node itself, a node it declares, an <code>external/</code> directory it declares, or nothing in the repository (system and generated headers). Also: the engine declares no nodes, nothing declares an app or a template, every file under <code>src/</code> and <code>templates/</code> belongs to a node, a recipe's <code>src/</code> and <code>templates/</code> paths stay inside its node. Prints <code>file:line: engine -&gt; apps/cooker (...)</code> and fails. It runs a self-test with planted violations first, so a checker that stopped catching anything fails too.</td></tr>
 </table>
 
 <p>

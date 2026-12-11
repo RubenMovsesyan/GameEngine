@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checks the node dependency rule (AGENTS.md, "The dependency rule").
 
-A node is a directory under src/ with a build_recipe.hpp (src/engine, src/apps/cooker, ...). Its
-recipe declares, as literal lists:
+A node is a directory under src/ with a build_recipe.hpp (src/engine, src/apps/cooker, ...), or a
+project under templates/ with a recipe.hpp (templates/sandboxes: it uses the engine the way a
+game does, and includes its own files as <sandboxes/...>). Its recipe declares, as literal lists:
 
     static constexpr std::array<std::string_view, N> nodes = {"engine"};       // nodes it uses
     static constexpr std::array<std::string_view, N> externals = {"stb", ...}; // dirs under external/
@@ -10,7 +11,8 @@ recipe declares, as literal lists:
 Every #include in every node must resolve to the node itself, a declared node, a declared
 external include directory, or nothing in the repository (a system or generated header). Also:
 the engine declares no nodes, an app never declares another app, a lib never declares an app,
-every file under src/ belongs to a node, and a recipe's "src/..." paths stay inside its node.
+nothing declares a template, every file under src/ and templates/ belongs to a node, and a
+recipe's "src/..." and "templates/..." paths stay inside its node.
 
     tools/check_deps.py              check the repository; prints file:line: problem, exits 1 on any
     tools/check_deps.py --self-test  check a generated tree with planted violations; exits 1 unless
@@ -32,12 +34,18 @@ LITERAL = re.compile(r'"([^"]*)"')
 class Node:
     def __init__(self, root: Path, recipe: Path):
         self.dir = recipe.parent
-        self.name = self.dir.relative_to(root / "src").as_posix()
+        # src/engine -> "engine", src/apps/cooker -> "apps/cooker"; templates/x -> "templates/x"
+        relative = self.dir.relative_to(root).as_posix()
+        self.name = relative.removeprefix("src/")
+        self.home = relative  # where its files are, from the root
         self.recipe = recipe
         text = recipe.read_text()
         self.problems: list[str] = []
         self.nodes = self._array(text, "nodes")
         self.externals = self._array(text, "externals")
+        # Without the two lists: their entries name nodes, not source paths.
+        for name in ("nodes", "externals"):
+            text = re.sub(ARRAY.format(name=name), "", text, flags=re.S)
         self.recipe_text = text
 
     def _array(self, text: str, name: str) -> list[str]:
@@ -53,14 +61,39 @@ class Node:
 
     @property
     def kind(self) -> str:
-        return self.name.split("/")[0]  # engine, apps, libs
+        return self.name.split("/")[0]  # engine, apps, libs, templates
+
+
+def find_nodes(root: Path) -> "list[Node]":
+    recipes = sorted((root / "src").rglob("build_recipe.hpp"))
+    templates = root / "templates"
+    if templates.is_dir():
+        recipes += sorted(p / "recipe.hpp" for p in templates.iterdir() if (p / "recipe.hpp").is_file())
+    return [Node(root, r) for r in recipes]
+
+
+def sources(root: Path) -> "list[Path]":
+    """Every source file under src/ and templates/, skipping hidden directories (a template's
+    own .build/) and test_assets/."""
+    found = []
+    for top in (root / "src", root / "templates"):
+        if not top.is_dir():
+            continue
+        for path in sorted(top.rglob("*")):
+            parts = path.relative_to(top).parts
+            if any(part.startswith(".") or part == "test_assets" for part in parts[:-1]):
+                continue
+            if path.is_file() and path.suffix in SOURCE_SUFFIXES:
+                found.append(path)
+    return found
 
 
 def check(root: Path) -> list[str]:
     root = root.resolve()
     src = root / "src"
+    templates = root / "templates"
     external = root / "external"
-    nodes = {n.name: n for n in (Node(root, r) for r in sorted(src.rglob("build_recipe.hpp")))}
+    nodes = {n.name: n for n in find_nodes(root)}
     by_depth = sorted(nodes.values(), key=lambda n: -len(n.name))
     all_externals = sorted(
         {e for n in nodes.values() for e in n.externals}
@@ -87,22 +120,23 @@ def check(root: Path) -> list[str]:
                 problems.append(f"{rel(node.recipe)}: the engine depends on no node, but declares `{dep}`")
             elif nodes[dep].kind == "apps":
                 problems.append(f"{rel(node.recipe)}: `{node.name}` declares the app `{dep}`; nothing depends on an app")
+            elif nodes[dep].kind == "templates":
+                problems.append(f"{rel(node.recipe)}: `{node.name}` declares the template `{dep}`; nothing depends on a template")
             elif dep == node.name:
                 problems.append(f"{rel(node.recipe)}: declares itself")
         for ext in node.externals:
             if not (external / ext).is_dir():
                 problems.append(f"{rel(node.recipe)}: declares external `{ext}`, which is not a directory under external/")
         for literal in LITERAL.findall(node.recipe_text):
-            if literal.startswith("src/") and not literal.startswith(f"src/{node.name}/"):
+            inside = literal == node.home or literal.startswith(f"{node.home}/")
+            if (literal.startswith("src/") or literal.startswith("templates/")) and not inside:
                 problems.append(f"{rel(node.recipe)}: source path `{literal}` is outside the node")
 
     # Every include.
-    for path in sorted(src.rglob("*")):
-        if not path.is_file() or path.suffix not in SOURCE_SUFFIXES:
-            continue
+    for path in sources(root):
         node = owner(path)
         if node is None:
-            problems.append(f"{rel(path)}: belongs to no node (no build_recipe.hpp above it under src/)")
+            problems.append(f"{rel(path)}: belongs to no node (no build_recipe.hpp above it under src/, no recipe.hpp for its templates/ project)")
             continue
         allowed_nodes = {node.name, *node.nodes}
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
@@ -116,7 +150,10 @@ def check(root: Path) -> list[str]:
                 target = (path.parent / name).resolve()
             elif (src / name).exists():
                 target = (src / name).resolve()
-            if target is not None and (target == src or src in target.parents):
+            elif (templates / name).exists():
+                target = (templates / name).resolve()  # a template's own <sandboxes/...>
+            in_tree = target is not None and any(target == top or top in target.parents for top in (src, templates))
+            if in_tree:
                 to = owner(target)
                 if to is None:
                     problems.append(f"{where}: includes {name}, which belongs to no node")
@@ -124,7 +161,7 @@ def check(root: Path) -> list[str]:
                     problems.append(f"{where}: {node.name} -> {to.name} ({name}), not declared in {rel(node.recipe)}")
                 continue
             if target is not None:
-                continue  # a relative include of something outside src/: not a node edge
+                continue  # a relative include of something outside src/ and templates/: not a node edge
             if any((external / ext / name).exists() for ext in node.externals):
                 continue
             found = next((ext for ext in all_externals if (external / ext / name).exists()), None)
@@ -149,6 +186,15 @@ def self_test() -> int:
         'static constexpr std::array<std::string_view, 2> externals = {"good"};\n',
         "src/apps/b/b.hpp": "#include <engine/a.hpp>\n#include <apps/a/main.hpp>\n",
         "src/stray/stray.cpp": "",
+        "src/libs/l/build_recipe.hpp": 'static constexpr std::array<std::string_view, 1> nodes = {"templates/t"};\n'
+        'static constexpr std::array<std::string_view, 0> externals = {};\n',
+        "templates/t/recipe.hpp": 'static constexpr std::array<std::string_view, 1> nodes = {"engine"};\n'
+        'static constexpr std::array<std::string_view, 0> externals = {};\n'
+        'auto x = "templates/t"; auto y = "templates/t/a.cpp"; auto z = "templates/u/b.cpp";\n',
+        "templates/t/a.cpp": "#include <t/util.hpp>\n#include <engine/a.hpp>\n#include \"util.hpp\"\n#include <apps/a/main.hpp>\n",
+        "templates/t/util.hpp": "",
+        "templates/t/.build/generated.cpp": "#include <apps/a/main.hpp>\n",
+        "templates/stray/x.cpp": "",
     }
     expected = {
         "src/apps/a/build_recipe.hpp: `apps/a` declares the app `apps/b`; nothing depends on an app",
@@ -159,7 +205,11 @@ def self_test() -> int:
         "src/apps/a/main.hpp:3: apps/a -> external/good (good.h), not declared in src/apps/a/build_recipe.hpp",
         "src/apps/b/b.hpp:2: apps/b -> apps/a (apps/a/main.hpp), not declared in src/apps/b/build_recipe.hpp",
         "src/apps/b/build_recipe.hpp: `externals` is declared with size 2 but lists 1",
-        "src/stray/stray.cpp: belongs to no node (no build_recipe.hpp above it under src/)",
+        "src/stray/stray.cpp: belongs to no node (no build_recipe.hpp above it under src/, no recipe.hpp for its templates/ project)",
+        "src/libs/l/build_recipe.hpp: `libs/l` declares the template `templates/t`; nothing depends on a template",
+        "templates/t/recipe.hpp: source path `templates/u/b.cpp` is outside the node",
+        "templates/t/a.cpp:4: templates/t -> apps/a (apps/a/main.hpp), not declared in templates/t/recipe.hpp",
+        "templates/stray/x.cpp: belongs to no node (no build_recipe.hpp above it under src/, no recipe.hpp for its templates/ project)",
     }
     with tempfile.TemporaryDirectory() as tmp:
         for name, text in files.items():
@@ -188,7 +238,7 @@ def main() -> int:
     if problems:
         print(f"check_deps: {len(problems)} problem(s); see AGENTS.md, \"The dependency rule\"")
         return 1
-    nodes = sorted(Node(root.resolve(), r).name for r in (root / "src").rglob("build_recipe.hpp"))
+    nodes = sorted(n.name for n in find_nodes(root.resolve()))
     print(f"check_deps: {len(nodes)} node(s) ({', '.join(nodes)}), every include declared")
     return 0
 

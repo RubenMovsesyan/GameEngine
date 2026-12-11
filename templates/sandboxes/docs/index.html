@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandboxes — Documentation</title>
+<link rel="stylesheet" href="../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="index.html">Sand<span>boxes</span></a>
+  <span class="tag">template · templates/sandboxes</span>
+  <a href="../../../docs/index.html">&larr; All docs</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is</a>
+  <a href="#list">The sandboxes</a>
+  <a href="#build">Building</a>
+  <a href="#adding">Adding one</a>
+</nav>
+
+<main>
+
+<h1>Sandboxes</h1>
+<p class="lede">
+  The engine's test and demo executables, as a project that uses the engine the way a game
+  does. They reach the engine only through <code>&lt;engine/...&gt;</code> and the engine
+  recipe's Exports, plus <a href="../../../src/libs/testing/docs/index.html">libs/testing</a>.
+  So if the engine leaned on something only its own repo has, the sandboxes would break first.
+</p>
+
+<h2 id="what">What it is</h2>
+<ul>
+  <li><code>recipe.hpp</code>: the buildcpp recipe. It lists the sandboxes and their CUDA
+    kernels, and declares the nodes and <code>external/</code> directories they may use
+    (<code>tools/check_deps.py</code> reads them).</li>
+  <li><code>build.cpp</code>: builds the project on its own, as a game's build would.</li>
+  <li><code>&lt;name&gt;/&lt;name&gt;.cpp</code>: one sandbox per directory.</li>
+</ul>
+
+<h2 id="list">The sandboxes</h2>
+<table>
+  <tr><th>Sandbox</th><th>What it does</th><th>Checked by</th></tr>
+  <tr><td><code>model_test</code></td><td>The interactive model viewer: <code>./run</code> with no name, <code>--model &lt;file&gt;.glb</code>.</td><td>&mdash;</td></tr>
+  <tr><td><code>point_test</code></td><td>A rotating disc of self-luminous points through <code>PointRenderer</code>.</td><td>&mdash;</td></tr>
+  <tr><td><code>asset_test</code></td><td>Headless checks of <code>assets::</code>: lifetimes, cancellation, budgets, failures, hot reload, the loaders' CPU half.</td><td><code>./check</code> (normal, ASan, TSan)</td></tr>
+  <tr><td><code>asset_stress</code></td><td>Streams levels of generated models in and out of a live frame loop; <code>--churn</code> evicts while drawing.</td><td><code>./check gpu</code>, <code>./check perf</code></td></tr>
+  <tr><td><code>recorder_test</code></td><td>Records a known colour sequence through <code>graphics::Recorder</code>. Not on Metal.</td><td>&mdash;</td></tr>
+  <tr><td><code>render_test</code></td><td>Renders a fixed scene and compares it with <code>render_test/golden/</code>; <code>--update</code> saves a new one. Not on Metal.</td><td><code>./check gpu</code></td></tr>
+  <tr><td><code>cuda_points_test</code></td><td>Zero-copy CUDA &harr; Vulkan shared instance buffer. CUDA only.</td><td>&mdash;</td></tr>
+  <tr><td><code>galaxy_sim</code></td><td>GPU N-body galaxy on a CUDA worker. CUDA only.</td><td>&mdash;</td></tr>
+</table>
+
+<h2 id="build">Building</h2>
+<pre><code>./build                      # from the repo root: the engine, the apps and the sandboxes
+./run asset_stress --models 50
+cd templates/sandboxes       # or on its own, the way a game builds:
+clang++ -std=c++23 build.cpp -o build
+./build [--engine ../..]     # into templates/sandboxes/.build/ (gitignored)</code></pre>
+<p>
+  The root build registers this recipe after the engine and shares its objects, so the engine
+  is compiled once. The binaries land in <code>.build/bin/sandboxes/</code>. A CUDA sandbox's
+  <code>.ptx</code> goes next to its binary, and it loads the file from beside its own
+  executable. Run the sandboxes from the repo root: their relative paths (a <code>--model</code> path,
+  render_test's and recorder_test's output under <code>.build/</code>) assume it.
+</p>
+
+<h2 id="adding">Adding one</h2>
+<p>
+  Add a directory <code>&lt;name&gt;/</code> holding <code>&lt;name&gt;.cpp</code>, and put the
+  name in <code>recipe.hpp</code>'s list. Anything it includes beyond the engine and
+  <code>libs/testing</code> goes in <code>externals</code>. A helper that two sandboxes (or a
+  sandbox and an app) share belongs in <code>src/libs/testing/</code>: nothing may include a
+  template's code.
+</p>
+
+<footer>Source: <code>templates/sandboxes/</code></footer>
+</main>
+</div>
+</body>
+</html>

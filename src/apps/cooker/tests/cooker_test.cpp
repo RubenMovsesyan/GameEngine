@@ -12,7 +12,7 @@
 
 #include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/image.hpp>
-#include <engine/sandbox/common/generated_assets.hpp>
+#include <libs/testing/generated_assets.hpp>
 
 #include <unistd.h>
 
@@ -339,10 +339,10 @@ void testCookFiles(const std::filesystem::path& dir) {
     const std::filesystem::path root = dir / "res";
     std::filesystem::create_directories(root / "nested");
     std::filesystem::create_directories(root / ".hidden");
-    sandbox::writeTga(root / "a.tga", 64, 1);
-    sandbox::writeTga(root / "nested" / "b.tga", 128, 2);
-    sandbox::writeTga(root / "nested" / "c.tga", 32, 3);
-    sandbox::writeTga(root / ".hidden" / "skipped.tga", 32, 4);
+    testing::writeTga(root / "a.tga", 64, 1);
+    testing::writeTga(root / "nested" / "b.tga", 128, 2);
+    testing::writeTga(root / "nested" / "c.tga", 32, 3);
+    testing::writeTga(root / ".hidden" / "skipped.tga", 32, 4);
     std::ofstream(root / "broken.png") << "not a png";
     std::ofstream(root / "notes.txt") << "not an image";
 

@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace cooker::cook {
+namespace cook {
 
 // A 2D texture ready to write: every mip level already in `format`'s final bytes.
 struct Ktx2Texture {
@@ -33,4 +33,4 @@ std::expected<std::vector<u8>, std::string> encodeKtx2(const Ktx2Texture& textur
 // and a rename, so a reader never sees half a file.
 std::expected<void, std::string> writeKtx2(const Ktx2Texture& texture, const std::filesystem::path& path);
 
-} // namespace cooker::cook
+} // namespace cook

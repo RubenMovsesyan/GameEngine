@@ -1,6 +1,6 @@
 #pragma once
 
-#include <apps/cooker/cook_settings.hpp>
+#include <libs/cook/settings.hpp>
 #include <apps/cooker/gui/layout.hpp>
 
 #include <array>
@@ -32,7 +32,7 @@ class SettingsPanel {
         };
 
         // Edits `settings` and `out` (the folder cooked files go to) in place.
-        Action draw(const Rect& rect, CookSettings& settings, std::filesystem::path& out, const Status& status);
+        Action draw(const Rect& rect, cook::CookSettings& settings, std::filesystem::path& out, const Status& status);
 
     private:
         std::array<char, 1024> m_out_buffer{};

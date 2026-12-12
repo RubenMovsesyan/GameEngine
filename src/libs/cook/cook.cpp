@@ -1,5 +1,5 @@
-#include <apps/cooker/cook/cook.hpp>
-#include <apps/cooker/cook/encoder.hpp>
+#include <libs/cook/cook.hpp>
+#include <libs/cook/encoder.hpp>
 
 #include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/image.hpp>
@@ -17,7 +17,7 @@
 #include <system_error>
 #include <thread>
 
-namespace cooker::cook {
+namespace cook {
 
 namespace {
 
@@ -247,4 +247,4 @@ CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& s
     return summary;
 }
 
-} // namespace cooker::cook
+} // namespace cook

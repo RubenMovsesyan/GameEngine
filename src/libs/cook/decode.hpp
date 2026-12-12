@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace cooker::cook {
+namespace cook {
 
 // Cooked level -> RGBA8, on the CPU, for measuring what a cook lost (the GPU decodes for
 // display). `blocks` is one level of `format` (a KTX2 format: RGBA8/SRGB8A8 are copied, BC4,
@@ -25,4 +25,4 @@ u32 storedChannels(sg_pixel_format format);
 // under ~30 dB artefacts show.
 double psnr(std::span<const u8> a, std::span<const u8> b, u32 channels);
 
-} // namespace cooker::cook
+} // namespace cook

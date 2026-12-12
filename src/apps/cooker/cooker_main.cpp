@@ -16,7 +16,7 @@
 #define RLOG_IMPLEMENTATION
 #include <rlog.h>
 
-#include <apps/cooker/cook/cook.hpp>
+#include <libs/cook/cook.hpp>
 #include <apps/cooker/cooker.hpp>
 
 #include <engine/app/cli_parser.hpp>
@@ -80,7 +80,7 @@ int cookHeadless(int argc, char** argv) {
     cli.defineArg<u32>("threads");
     cli.parse();
 
-    cooker::CookSettings settings;
+    cook::CookSettings settings;
     const auto choice = [&]<typename Enum>(const char* option, Enum& field, std::span<const std::string_view> names) {
         if (const auto value = cli.arg<std::string>(option)) {
             const auto parsed = parseChoice<Enum>(option, *value, names);
@@ -91,11 +91,11 @@ int cookHeadless(int argc, char** argv) {
         }
         return true;
     };
-    if (!choice("format", settings.format, cooker::kTextureFormatNames) || !choice("quality", settings.quality, cooker::kCookQualityNames) ||
-        !choice("color", settings.color_space, cooker::kColorSpaceNames) || !choice("encoder", settings.encoder, cooker::kEncoderNames)) {
+    if (!choice("format", settings.format, cook::kTextureFormatNames) || !choice("quality", settings.quality, cook::kCookQualityNames) ||
+        !choice("color", settings.color_space, cook::kColorSpaceNames) || !choice("encoder", settings.encoder, cook::kEncoderNames)) {
         return 2;
     }
-    if (const auto format = cooker::cook::cookedFormat(settings); !format) {
+    if (const auto format = cook::cookedFormat(settings); !format) {
         std::fprintf(stderr, "cooker: %s\n", format.error().c_str());
         return 2;
     }
@@ -124,7 +124,7 @@ int cookHeadless(int argc, char** argv) {
     const std::filesystem::path& out = layout.cooked_root;
 
     const auto start = std::chrono::steady_clock::now();
-    const cooker::cook::CookSummary summary = cooker::cook::cookDirectory(names, settings, cli.arg<u32>("threads").value_or(0));
+    const cook::CookSummary summary = cook::cookDirectory(names, settings, cli.arg<u32>("threads").value_or(0));
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 
     u64 source_bytes = 0;

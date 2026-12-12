@@ -1,4 +1,4 @@
-#include <apps/cooker/cook/ktx2_writer.hpp>
+#include <libs/cook/ktx2_writer.hpp>
 
 #include <engine/assets/ktx2.hpp>
 
@@ -6,7 +6,7 @@
 #include <fstream>
 #include <system_error>
 
-namespace cooker::cook {
+namespace cook {
 
 namespace ktx2 = assets::ktx2;
 
@@ -236,4 +236,4 @@ std::expected<void, std::string> writeKtx2(const Ktx2Texture& texture, const std
     return {};
 }
 
-} // namespace cooker::cook
+} // namespace cook

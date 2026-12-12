@@ -1,7 +1,7 @@
 #pragma once
 
-#include <apps/cooker/cook/cook.hpp>
-#include <apps/cooker/cook_settings.hpp>
+#include <libs/cook/cook.hpp>
+#include <libs/cook/settings.hpp>
 #include <apps/cooker/gui/asset_browser.hpp>
 #include <apps/cooker/gui/folder_picker.hpp>
 #include <apps/cooker/gui/log_panel.hpp>
@@ -59,7 +59,7 @@ class Cooker {
         };
         struct SingleCook {
                 std::filesystem::path relative;
-                CookSettings settings;
+                cook::CookSettings settings;
                 std::expected<CookedPreview, std::string> result;
         };
 
@@ -79,7 +79,7 @@ class Cooker {
         std::optional<u32> m_quit_after;
         u32 m_idle_frames = 0;
 
-        CookSettings m_settings;
+        cook::CookSettings m_settings;
 
         gui::AssetBrowser m_browser;
         gui::FolderPicker m_picker;
@@ -89,7 +89,7 @@ class Cooker {
 
         // Which source / settings the cooked pane shows, to mark it stale when they change.
         std::optional<std::filesystem::path> m_cooked_for;
-        CookSettings m_cooked_with;
+        cook::CookSettings m_cooked_with;
         std::string m_cooked_info;
 
         std::atomic<std::size_t> m_all_done{0};

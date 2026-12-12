@@ -1,6 +1,6 @@
 #pragma once
 
-#include <apps/cooker/cook_settings.hpp>
+#include <libs/cook/settings.hpp>
 
 #include <common.h>
 
@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-namespace cooker::cook {
+namespace cook {
 
 // One mip level of tightly packed RGBA8 (4 bytes a pixel, row-major, no row padding): what an
 // encoder compresses. sRGB or linear as decoded; the encoder only uses that to pick its error
@@ -48,4 +48,4 @@ const Encoder& encoder(EncoderId id);
 // encoders that compress block by block.
 void fetchBlock(const RgbaLevel& level, u32 block_x, u32 block_y, u8 (&out)[64]);
 
-} // namespace cooker::cook
+} // namespace cook

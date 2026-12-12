@@ -615,6 +615,16 @@ parse.
    - `assets.mode` waits for step 6, which is where it first means something.
 5. **`libs/cook`** split out of the cooker, with no change in behaviour: `cooker_test`
    passes as it is.
+
+   *Done 2026-12-11* (src/libs/cook/docs/index.html):
+   - `src/apps/cooker/cook/*` and `cook_settings.hpp` moved to `src/libs/cook/` (`settings.hpp`),
+     namespace `cooker::cook` and the settings' `cooker::` became `cook::`.
+   - `cook_lib::Cook` is a component: it compiles the sources once and exports `objects` and
+     `use(group)`; the cooker declares `libs/cook` and links them. bc7enc_rdo moved from the
+     cooker's externals to the lib's.
+   - cooker_test stays with the cooker, unchanged but for includes and namespaces: the same
+     844 checks. The staleness check the plan lists here doesn't exist yet; it comes with the
+     packager (step 7), into this lib.
 6. **Cooked mode in the engine.** [cooked-textures-engine.md](cooked-textures-engine.md) steps
    1–5: the KTX2 reader, the `.ktx2` decoder, freshness, the lookup (now driven by
    `assets.mode` and `assets.cooked`), and the benchmark.

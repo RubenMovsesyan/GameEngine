@@ -1,11 +1,11 @@
-#include <apps/cooker/cook/bc7enc_rdo_encoder.hpp>
-#include <apps/cooker/cook/encoder.hpp>
+#include <libs/cook/bc7enc_rdo_encoder.hpp>
+#include <libs/cook/encoder.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 
-namespace cooker::cook {
+namespace cook {
 
 namespace {
 
@@ -31,4 +31,4 @@ void fetchBlock(const RgbaLevel& level, u32 block_x, u32 block_y, u8 (&out)[64])
     }
 }
 
-} // namespace cooker::cook
+} // namespace cook

@@ -3,6 +3,7 @@
 #include "recipes/libraries.hpp"
 #include "recipes/toolchain.hpp"
 #include "src/engine/build_recipe.hpp"
+#include "src/libs/cook/build_recipe.hpp"
 #include "src/apps/cooker/build_recipe.hpp"
 #include "templates/sandboxes/recipe.hpp"
 
@@ -30,7 +31,8 @@ int main(int argc, char** argv) {
 	build.component<sandboxes::Sandboxes>({.root = ".", .options = {.engine = &engine, .libraries = &libraries, .cuda = toolchain.cuda, .bin_dir = bin / "sandboxes"}});
 
 	// Applications (src/apps/<name>): each its own component, built on the engine's exports.
-	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine, .libraries = &libraries, .bin_dir = bin / "apps"}});
+	auto cook = build.component<cook_lib::Cook>({.root = ".", .options = {.engine = &engine, .libraries = &libraries}});
+	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine, .cook = &cook, .libraries = &libraries, .bin_dir = bin / "apps"}});
 
 	build.build();
 

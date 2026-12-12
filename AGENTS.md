@@ -31,7 +31,9 @@ src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
   apps/<name>/ application nodes, each built on the engine:
     cooker/    turns source assets into cooked ones (src/apps/cooker/AGENTS.md).
-  libs/<name>/ (none yet) code shared by several apps that isn't engine code
+  libs/<name>/ code shared by several apps that isn't engine code:
+    cook/      cooking with no window: encoders, KTX2 writer, cookDirectory (src/libs/cook/AGENTS.md)
+    testing/   test scaffolding: generated assets (header only)
 ```
 
 ## The dependency rule

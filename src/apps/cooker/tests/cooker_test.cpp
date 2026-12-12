@@ -6,9 +6,9 @@
 //
 //   ./run cooker_test     exits non-zero if anything fails (./check runs it, also under ASan and TSan)
 
-#include <apps/cooker/cook/cook.hpp>
-#include <apps/cooker/cook/decode.hpp>
-#include <apps/cooker/cook/encoder.hpp>
+#include <libs/cook/cook.hpp>
+#include <libs/cook/decode.hpp>
+#include <libs/cook/encoder.hpp>
 
 #include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/image.hpp>
@@ -26,10 +26,10 @@
 namespace {
 
 namespace ktx2 = assets::ktx2;
-namespace cook = cooker::cook;
+namespace cook = cook;
 using assets::loaders::ColorSpace;
-using cooker::CookSettings;
-using cooker::TextureFormat;
+using cook::CookSettings;
+using cook::TextureFormat;
 using graphics::primitives::scene::PixelData;
 
 int g_checks = 0;
@@ -77,14 +77,14 @@ cook::RgbaLevel level(const PixelData& pixels, u32 index) {
 }
 
 // Encodes level `index` and returns its PSNR against the source.
-double roundTrip(const PixelData& pixels, u32 index, TextureFormat format, const CookSettings& settings, u32 channels) {
+double roundTrip(const PixelData& pixels, u32 index, cook::TextureFormat format, const cook::CookSettings& settings, u32 channels) {
     const cook::RgbaLevel source = level(pixels, index);
     const auto encoded = cook::encoder(settings.encoder).encode(source, format, settings);
     CHECK(encoded.has_value());
     if (!encoded) {
         return 0.0;
     }
-    const ktx2::FormatInfo info = *ktx2::formatInfo(format == TextureFormat::BC4 ? SG_PIXELFORMAT_BC4_R : format == TextureFormat::BC5 ? SG_PIXELFORMAT_BC5_RG
+    const ktx2::FormatInfo info = *ktx2::formatInfo(format == cook::TextureFormat::BC4 ? SG_PIXELFORMAT_BC4_R : format == cook::TextureFormat::BC5 ? SG_PIXELFORMAT_BC5_RG
                                                                                                                                        : SG_PIXELFORMAT_BC7_RGBA);
     CHECK(encoded->size() == ktx2::levelByteSize(info, source.width, source.height));
     const auto decoded = cook::decodeLevel(info.format, *encoded, source.width, source.height);
@@ -105,20 +105,20 @@ void testBc7() {
     for (const ColorSpace space : {ColorSpace::Srgb, ColorSpace::Linear}) {
         const PixelData pixels = testImage(256, 256, space);
         double previous = 0.0;
-        for (const cooker::CookQuality quality : {cooker::CookQuality::Fast, cooker::CookQuality::Normal, cooker::CookQuality::High}) {
-            const CookSettings settings{.format = TextureFormat::BC7, .quality = quality, .color_space = space};
-            const double db = roundTrip(pixels, 0, TextureFormat::BC7, settings, 4);
-            std::printf("  BC7 %s %s: %.1f dB\n", cooker::kColorSpaceNames[static_cast<usize>(space)].data(), cooker::kCookQualityNames[static_cast<usize>(quality)].data(), db);
+        for (const cook::CookQuality quality : {cook::CookQuality::Fast, cook::CookQuality::Normal, cook::CookQuality::High}) {
+            const cook::CookSettings settings{.format = cook::TextureFormat::BC7, .quality = quality, .color_space = space};
+            const double db = roundTrip(pixels, 0, cook::TextureFormat::BC7, settings, 4);
+            std::printf("  BC7 %s %s: %.1f dB\n", cook::kColorSpaceNames[static_cast<usize>(space)].data(), cook::kCookQualityNames[static_cast<usize>(quality)].data(), db);
             CHECK(db > kBc7MinDb);
             CHECK(db > previous - 0.5); // more effort never makes it noticeably worse
             previous = db;
         }
         // Sizes that aren't a multiple of 4 (edge blocks), and the 1x1 tail of the chain.
         const PixelData odd = testImage(70, 45, space, 7);
-        const CookSettings settings{.format = TextureFormat::BC7, .color_space = space};
-        const double edges = roundTrip(odd, 0, TextureFormat::BC7, settings, 4);
-        const double tail = roundTrip(odd, static_cast<u32>(odd.levels.size() - 1), TextureFormat::BC7, settings, 4);
-        std::printf("  BC7 %s 70x45: %.1f dB, its 1x1 level: %.1f dB\n", cooker::kColorSpaceNames[static_cast<usize>(space)].data(), edges, tail);
+        const cook::CookSettings settings{.format = cook::TextureFormat::BC7, .color_space = space};
+        const double edges = roundTrip(odd, 0, cook::TextureFormat::BC7, settings, 4);
+        const double tail = roundTrip(odd, static_cast<u32>(odd.levels.size() - 1), cook::TextureFormat::BC7, settings, 4);
+        std::printf("  BC7 %s 70x45: %.1f dB, its 1x1 level: %.1f dB\n", cook::kColorSpaceNames[static_cast<usize>(space)].data(), edges, tail);
         CHECK(edges > kBc7SmallMinDb);
         CHECK(tail > kBc7MinDb);
     }
@@ -126,41 +126,41 @@ void testBc7() {
 
 void testBc4Bc5() {
     const PixelData pixels = testImage(128, 128, ColorSpace::Linear);
-    for (const cooker::CookQuality quality : {cooker::CookQuality::Fast, cooker::CookQuality::High}) {
-        const CookSettings settings{.quality = quality, .color_space = ColorSpace::Linear};
-        const double bc5 = roundTrip(pixels, 0, TextureFormat::BC5, settings, 2);
-        const double bc4 = roundTrip(pixels, 0, TextureFormat::BC4, settings, 1);
-        std::printf("  BC5 %s: %.1f dB, BC4: %.1f dB\n", cooker::kCookQualityNames[static_cast<usize>(quality)].data(), bc5, bc4);
+    for (const cook::CookQuality quality : {cook::CookQuality::Fast, cook::CookQuality::High}) {
+        const cook::CookSettings settings{.quality = quality, .color_space = ColorSpace::Linear};
+        const double bc5 = roundTrip(pixels, 0, cook::TextureFormat::BC5, settings, 2);
+        const double bc4 = roundTrip(pixels, 0, cook::TextureFormat::BC4, settings, 1);
+        std::printf("  BC5 %s: %.1f dB, BC4: %.1f dB\n", cook::kCookQualityNames[static_cast<usize>(quality)].data(), bc5, bc4);
         CHECK(bc5 > kBc45MinDb);
         CHECK(bc4 > kBc45MinDb);
     }
 }
 
 void testEncoderErrors() {
-    const cook::Encoder& coder = cook::encoder(cooker::EncoderId::Bc7encRdo);
+    const cook::Encoder& coder = cook::encoder(cook::EncoderId::Bc7encRdo);
     CHECK(coder.name == "bc7enc_rdo");
-    CHECK(!coder.supports(TextureFormat::RGBA8));
+    CHECK(!coder.supports(cook::TextureFormat::RGBA8));
     const std::vector<u8> pixels(16 * 4);
-    CHECK(!coder.encode({4, 4, pixels}, TextureFormat::RGBA8, {}).has_value());
-    CHECK(!coder.encode({4, 5, pixels}, TextureFormat::BC7, {}).has_value()); // size mismatch
-    CHECK(!coder.encode({0, 0, {}}, TextureFormat::BC7, {}).has_value());
+    CHECK(!coder.encode({4, 4, pixels}, cook::TextureFormat::RGBA8, {}).has_value());
+    CHECK(!coder.encode({4, 5, pixels}, cook::TextureFormat::BC7, {}).has_value()); // size mismatch
+    CHECK(!coder.encode({0, 0, {}}, cook::TextureFormat::BC7, {}).has_value());
 
     // Deterministic: the same input gives the same bytes.
     const PixelData image = testImage(64, 64, ColorSpace::Srgb);
-    CHECK(coder.encode(level(image, 0), TextureFormat::BC7, {}) == coder.encode(level(image, 0), TextureFormat::BC7, {}));
+    CHECK(coder.encode(level(image, 0), cook::TextureFormat::BC7, {}) == coder.encode(level(image, 0), cook::TextureFormat::BC7, {}));
     // ... and the quality setting reaches the library: more effort gives different blocks.
-    CHECK(coder.encode(level(image, 0), TextureFormat::BC7, {.quality = cooker::CookQuality::Fast}) != coder.encode(level(image, 0), TextureFormat::BC7, {.quality = cooker::CookQuality::High}));
+    CHECK(coder.encode(level(image, 0), cook::TextureFormat::BC7, {.quality = cook::CookQuality::Fast}) != coder.encode(level(image, 0), cook::TextureFormat::BC7, {.quality = cook::CookQuality::High}));
 }
 
 void testCookedFormat() {
-    const auto format = [](TextureFormat f, ColorSpace s) { return cook::cookedFormat({.format = f, .color_space = s}); };
-    CHECK(format(TextureFormat::BC7, ColorSpace::Srgb) == SG_PIXELFORMAT_BC7_SRGBA);
-    CHECK(format(TextureFormat::BC7, ColorSpace::Linear) == SG_PIXELFORMAT_BC7_RGBA);
-    CHECK(format(TextureFormat::RGBA8, ColorSpace::Srgb) == SG_PIXELFORMAT_SRGB8A8);
-    CHECK(format(TextureFormat::BC5, ColorSpace::Linear) == SG_PIXELFORMAT_BC5_RG);
-    CHECK(format(TextureFormat::BC4, ColorSpace::Linear) == SG_PIXELFORMAT_BC4_R);
-    CHECK(!format(TextureFormat::BC5, ColorSpace::Srgb).has_value()); // data is never sRGB
-    CHECK(!format(TextureFormat::BC4, ColorSpace::Srgb).has_value());
+    const auto format = [](cook::TextureFormat f, ColorSpace s) { return cook::cookedFormat({.format = f, .color_space = s}); };
+    CHECK(format(cook::TextureFormat::BC7, ColorSpace::Srgb) == SG_PIXELFORMAT_BC7_SRGBA);
+    CHECK(format(cook::TextureFormat::BC7, ColorSpace::Linear) == SG_PIXELFORMAT_BC7_RGBA);
+    CHECK(format(cook::TextureFormat::RGBA8, ColorSpace::Srgb) == SG_PIXELFORMAT_SRGB8A8);
+    CHECK(format(cook::TextureFormat::BC5, ColorSpace::Linear) == SG_PIXELFORMAT_BC5_RG);
+    CHECK(format(cook::TextureFormat::BC4, ColorSpace::Linear) == SG_PIXELFORMAT_BC4_R);
+    CHECK(!format(cook::TextureFormat::BC5, ColorSpace::Srgb).has_value()); // data is never sRGB
+    CHECK(!format(cook::TextureFormat::BC4, ColorSpace::Srgb).has_value());
 }
 
 // --- KTX2 layout, read back independently of the writer ---------------------------------------
@@ -263,12 +263,12 @@ std::string find(const std::vector<std::pair<std::string, std::string>>& metadat
 
 void testKtx2Layout() {
     struct Case {
-            TextureFormat format;
+            cook::TextureFormat format;
             ColorSpace space;
             u32 width, height;
     };
-    for (const Case& test : {Case{TextureFormat::BC7, ColorSpace::Srgb, 256, 256}, Case{TextureFormat::BC7, ColorSpace::Linear, 70, 45}, Case{TextureFormat::BC5, ColorSpace::Linear, 64, 32}, Case{TextureFormat::BC4, ColorSpace::Linear, 33, 9}, Case{TextureFormat::RGBA8, ColorSpace::Srgb, 13, 7}, Case{TextureFormat::RGBA8, ColorSpace::Linear, 1, 1}}) {
-        const CookSettings settings{.format = test.format, .color_space = test.space};
+    for (const Case& test : {Case{cook::TextureFormat::BC7, ColorSpace::Srgb, 256, 256}, Case{cook::TextureFormat::BC7, ColorSpace::Linear, 70, 45}, Case{cook::TextureFormat::BC5, ColorSpace::Linear, 64, 32}, Case{cook::TextureFormat::BC4, ColorSpace::Linear, 33, 9}, Case{cook::TextureFormat::RGBA8, ColorSpace::Srgb, 13, 7}, Case{cook::TextureFormat::RGBA8, ColorSpace::Linear, 1, 1}}) {
+        const cook::CookSettings settings{.format = test.format, .color_space = test.space};
         const auto texture = cook::cookPixels(testImage(test.width, test.height, test.space), settings);
         CHECK(texture.has_value());
         if (!texture) {
@@ -353,7 +353,7 @@ void testCookFiles(const std::filesystem::path& dir) {
     CHECK(sources.front() == "a.tga");
 
     // One file: its metadata names the source.
-    const CookSettings settings;
+    const cook::CookSettings settings;
     const std::filesystem::path out = dir / "cooked";
     // The project's naming: here the default pattern, a tree mirroring the sources under out.
     const auto layout = [&](std::filesystem::path cooked_root, std::string pattern = "{path}@{variant}.ktx2") {

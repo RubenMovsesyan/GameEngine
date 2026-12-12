@@ -26,7 +26,7 @@ void enumCombo(const char* label, Enum& value, std::span<const std::string_view>
 
 } // namespace
 
-SettingsPanel::Action SettingsPanel::draw(const Rect& rect, CookSettings& settings, std::filesystem::path& out, const Status& status) {
+SettingsPanel::Action SettingsPanel::draw(const Rect& rect, cook::CookSettings& settings, std::filesystem::path& out, const Status& status) {
     Action action = Action::None;
     if (out != m_out_shown) {
         const std::string text = out.string();
@@ -38,10 +38,10 @@ SettingsPanel::Action SettingsPanel::draw(const Rect& rect, CookSettings& settin
 
     if (beginPanel("Settings", rect)) {
         ImGui::BeginDisabled(status.busy);
-        enumCombo("format", settings.format, kTextureFormatNames);
-        enumCombo("quality", settings.quality, kCookQualityNames);
-        enumCombo("color", settings.color_space, kColorSpaceNames);
-        enumCombo("encoder", settings.encoder, kEncoderNames);
+        enumCombo("format", settings.format, cook::kTextureFormatNames);
+        enumCombo("quality", settings.quality, cook::kCookQualityNames);
+        enumCombo("color", settings.color_space, cook::kColorSpaceNames);
+        enumCombo("encoder", settings.encoder, cook::kEncoderNames);
         ImGui::EndDisabled();
         if (!status.invalid.empty()) {
             ImGui::PushTextWrapPos(0.0f);

@@ -17,7 +17,6 @@
   <h4>this page</h4>
   <a href="#what">What it is for</a>
   <a href="#cook">Cooking (--cook)</a>
-  <a href="#encoders">Encoders</a>
   <a href="#tests">cooker_test</a>
   <a href="#window">The window</a>
   <a href="#code">The code</a>
@@ -65,71 +64,12 @@
   It always re-cooks &mdash; there is no staleness check yet.
 </p>
 
-<p>One file, in <code>cook::cookFile</code>:</p>
-<ol>
-  <li>Read the source and decode it with the <em>engine's</em> image decoder
-    (<code>assets::loaders::decodeImage</code>) in the chosen colour space. That gives exactly what the engine would
-    upload: RGBA8 or SRGB8A8 with its mip chain built (sRGB mips averaged in linear light). Cooked and uncooked can't
-    disagree about colour or mips.</li>
-  <li><code>cookPixels</code>: encode each level with the settings' encoder (RGBA8 is copied as-is).</li>
-  <li><code>writeKtx2</code>: the file, through a temporary and a rename, so nothing ever sees half of one.</li>
-</ol>
-
-<p>
-  Format by settings (<code>cook::cookedFormat</code>): BC7 &rarr; <code>BC7_SRGBA</code> or <code>BC7_RGBA</code>;
-  RGBA8 &rarr; <code>SRGB8A8</code> or <code>RGBA8</code>; BC5 &rarr; <code>BC5_RG</code> and BC4 &rarr; <code>BC4_R</code>,
-  linear only (they hold data; asking for sRGB is an error).
-</p>
-
-<h3>The file</h3>
-<p>
-  KTX 2.0, laid out by the engine's <code>assets::ktx2</code> definitions (see the engine's
-  <a href="../../../engine/docs/assets/ktx2.html">KTX2 page</a>): header, level index, a data format descriptor
-  (colour model, sRGB or linear transfer, block shape), the key/value metadata, then the levels smallest first.
-  No Zstd yet. The metadata is what a later staleness check will compare:
-</p>
-<table>
-  <tr><th>key</th><th>example</th></tr>
-  <tr><td><code>gameengine.source</code></td><td><code>res/wood.png</code> (as given)</td></tr>
-  <tr><td><code>gameengine.source.size</code>, <code>.mtime</code>, <code>.fnv1a64</code></td><td>its size, modification time, content hash</td></tr>
-  <tr><td><code>gameengine.cook.settings</code></td><td><code>format=BC7 quality=normal color=srgb</code></td></tr>
-  <tr><td><code>gameengine.cook.encoder</code></td><td><code>bc7enc_rdo 1</code> (name and version)</td></tr>
-  <tr><td><code>gameengine.cook.version</code></td><td><code>cook::kCookVersion</code></td></tr>
-  <tr><td><code>KTXwriter</code></td><td><code>GameEngine cooker</code></td></tr>
-</table>
-<p>
-  On disk a cooked texture is usually <em>bigger</em> than its PNG or JPEG (the two test images: 0.1&nbsp;MB of
-  sources, 0.7&nbsp;MB cooked) &mdash; it is sized for the GPU, 1 byte a pixel plus mips, not for the disk. Zstd on
-  top is the next step for that.
-</p>
-
-<h2 id="encoders">Encoders</h2>
-<p>
-  An encoder is a row in a table (<code>cook/encoder.cpp</code>), not a class: a name, a version, and two function
-  pointers. Everything else &mdash; mip building, the writer, the cook &mdash; is shared.
-</p>
-<pre><code>struct Encoder {
-        EncoderId id;
-        std::string_view name;
-        u32 version; // bump when its output changes: cooked files record it
-        bool (*supports)(TextureFormat format);
-        std::expected&lt;std::vector&lt;u8&gt;, std::string&gt; (*encode)(const RgbaLevel&amp; level, TextureFormat format, const CookSettings&amp; settings);
-};</code></pre>
-<p>
-  <code>encode()</code> compresses one level into whole 4&times;4 blocks (edges repeat the last row and column,
-  <code>fetchBlock</code>); it must be thread-safe and deterministic.
-</p>
-<table>
-  <tr><th>encoder</th><th>formats</th><th>quality</th></tr>
-  <tr><td><code>bc7enc_rdo</code> (<code>external/bc7enc_rdo</code>, MIT or public domain)</td><td>BC7 (bc7enc), BC4 and BC5 (rgbcx)</td><td>BC7: fast = uber 0 over 16 partitions, normal = uber 1, high = uber 4 (the maximum), all 64 partitions. Perceptual error weights for sRGB, per-channel for linear. BC4/BC5: plain for fast, the <code>_hq</code> search otherwise.</td></tr>
-</table>
-<p>
-  Adding one (ISPC, Compressonator, NVTT): an <code>EncoderId</code> and name in <code>cook_settings.hpp</code>, a file
-  with <code>supports()</code>/<code>encode()</code>, a row in the table, its sources in the recipe, its formats in
-  <code>cooker_test</code>.
-</p>
+<p>The cooking itself is <a href="../../../libs/cook/docs/index.html">libs/cook</a>
+(<code>cook::cookDirectory</code>): what one file goes through, the file it writes, the encoders. This app is its
+window and command line.</p>
 
 <h2 id="tests">cooker_test</h2>
+<p>The checks of <a href="../../../libs/cook/docs/index.html">libs/cook</a>, kept with the app that grew it.</p>
 <p>
   <code>./run cooker_test</code>, and in <code>./check</code> under the normal build, ASan + UBSan and ThreadSanitizer.
   No window.
@@ -235,8 +175,8 @@
 
 <h2 id="deps">Dependencies</h2>
 
-<pre><code>static constexpr std::array&lt;std::string_view, 1&gt; nodes = {"engine"};
-static constexpr std::array&lt;std::string_view, 5&gt; externals = {"sokol", "sokol/util", "imgui", "devtools", "bc7enc_rdo"};</code></pre>
+<pre><code>static constexpr std::array&lt;std::string_view, 3&gt; nodes = {"engine", "libs/cook", "libs/testing"}; // libs/testing: cooker_test only
+static constexpr std::array&lt;std::string_view, 4&gt; externals = {"sokol", "sokol/util", "imgui", "devtools"};</code></pre>
 
 <p>
   The recipe calls the engine's <code>Exports::use(group)</code> (the engine's include view,
@@ -244,8 +184,9 @@ static constexpr std::array&lt;std::string_view, 5&gt; externals = {"sokol", "so
   engine's objects into <code>.build/bin/apps/cooker</code>. The engine never sees this node: see
   the <a href="../../../../docs/index.html#rule">dependency rule</a>. Run-time pieces of cooking
   (the KTX2 format definitions, already in <code>engine/assets/ktx2.hpp</code>, and the loader to come) go in the
-  engine; everything that only produces cooked files stays here. The recipe builds two binaries from the same
-  <code>cook/</code> objects: <code>cooker</code> and <code>cooker_test</code>.
+  engine; everything that only produces cooked files is in <code>libs/cook</code>, which this node declares
+  and links (<code>cook_lib::Cook</code>'s objects, compiled once): both <code>cooker</code> and
+  <code>cooker_test</code> link them.
 </p>
 
 <h2 id="next">What comes next</h2>
@@ -256,7 +197,7 @@ static constexpr std::array&lt;std::string_view, 5&gt; externals = {"sokol", "so
   <li>Zstd supercompression (and bc7enc_rdo's RDO pass, which only pays off under it).</li>
   <li>Images embedded in <code>.glb</code> files; a per-texture settings sidecar.</li>
   <li>The window: a difference view, per-texture settings, cooked/stale state per file in the browser.</li>
-  <li>More encoders (ISPC, Compressonator, NVTT) as rows in the table.</li>
+  <li>More encoders (ISPC, Compressonator, NVTT) as rows in <code>libs/cook</code>'s table.</li>
 </ul>
 
 <footer>Source: <code>src/apps/cooker/</code></footer>

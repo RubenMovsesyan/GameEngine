@@ -1,7 +1,7 @@
 #pragma once
 
-#include <apps/cooker/cook/ktx2_writer.hpp>
-#include <apps/cooker/cook_settings.hpp>
+#include <libs/cook/ktx2_writer.hpp>
+#include <libs/cook/settings.hpp>
 
 #include <engine/assets/asset_names.hpp>
 #include <engine/graphics/primitives/scene/texture.hpp>
@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace cooker::cook {
+namespace cook {
 
 // Bump when what a cook writes changes for the same source, settings and encoder (layout,
 // metadata, mip filtering): cooked files record it, so old ones can be told apart.
@@ -83,4 +83,4 @@ using CookProgress = std::function<void(std::size_t done, std::size_t total)>;
 // files already started finish and skips the rest.
 CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& settings, unsigned threads = 0, const CookProgress& progress = {}, std::stop_token stop = {});
 
-} // namespace cooker::cook
+} // namespace cook

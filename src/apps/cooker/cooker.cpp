@@ -1,6 +1,6 @@
 #include <apps/cooker/cooker.hpp>
 
-#include <apps/cooker/cook/decode.hpp>
+#include <libs/cook/decode.hpp>
 
 #include <engine/app/cli_parser.hpp>
 #include <engine/assets/asset_library.hpp>

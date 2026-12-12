@@ -1,4 +1,4 @@
-#include <apps/cooker/cook/bc7enc_rdo_encoder.hpp>
+#include <libs/cook/bc7enc_rdo_encoder.hpp>
 
 #include <engine/assets/ktx2.hpp>
 
@@ -7,7 +7,7 @@
 
 #include <mutex>
 
-namespace cooker::cook::bc7enc_rdo {
+namespace cook::bc7enc_rdo {
 
 namespace {
 
@@ -104,4 +104,4 @@ std::expected<std::vector<u8>, std::string> encode(const RgbaLevel& level, Textu
     return out;
 }
 
-} // namespace cooker::cook::bc7enc_rdo
+} // namespace cook::bc7enc_rdo

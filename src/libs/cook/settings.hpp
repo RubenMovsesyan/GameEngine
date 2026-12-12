@@ -5,7 +5,7 @@
 #include <array>
 #include <string_view>
 
-namespace cooker {
+namespace cook {
 
 // How one texture gets cooked: what the settings panel edits and `--cook` takes, and part of
 // what a cooked file records about itself (its metadata), so a changed setting can be told
@@ -44,4 +44,4 @@ inline constexpr std::array<std::string_view, 3> kCookQualityNames = {"fast", "n
 inline constexpr std::array<std::string_view, 1> kEncoderNames = {"bc7enc_rdo"};
 inline constexpr std::array<std::string_view, 2> kColorSpaceNames = {"srgb", "linear"};
 
-} // namespace cooker
+} // namespace cook

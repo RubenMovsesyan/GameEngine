@@ -1,4 +1,4 @@
-#include <apps/cooker/cook/decode.hpp>
+#include <libs/cook/decode.hpp>
 
 #include <engine/assets/ktx2.hpp>
 
@@ -9,7 +9,7 @@
 #include <cstring>
 #include <limits>
 
-namespace cooker::cook {
+namespace cook {
 
 std::expected<std::vector<u8>, std::string> decodeLevel(sg_pixel_format format, std::span<const u8> blocks, u32 width, u32 height) {
     const auto info = assets::ktx2::formatInfo(format);
@@ -84,4 +84,4 @@ double psnr(std::span<const u8> a, std::span<const u8> b, u32 channels) {
     return 10.0 * std::log10(255.0 * 255.0 / (sum / static_cast<double>(count)));
 }
 
-} // namespace cooker::cook
+} // namespace cook

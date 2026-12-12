@@ -17,6 +17,16 @@ assets:
     name: "{path}@{variant}.ktx2"
   hot_reload: true          # model_test: save a .glb again and it updates live
 
+# How the packager cooks test_assets/ (./run packager cook --project templates/sandboxes/sandbox.yaml):
+# the Poly Haven sets name their maps _diff (colour), _nor_gl (normals), _arm (occlusion,
+# roughness, metalness: data).
+cook:
+  textures:
+    defaults: { format: bc7, quality: normal, color: srgb }
+    rules:
+      - { match: "**/*_nor*", format: bc5, color: linear }
+      - { match: "**/*_arm*", color: linear }
+
 profiles:
   low_memory:
     assets: { memory_budget_mb: 64, evict_mb: 16 }

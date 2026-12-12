@@ -13,9 +13,15 @@ module game {
   struct Game {
     /// The colours to fade through, in order, looping; none: black.
     sequence<Color> colors;
-    /// Time from one colour to the next.
     /// A texture the game loads at start, by asset name (relative to assets.source). Empty: none.
-  @default("textures/checker.png") string logo;
-  @default(2.0) @range(min=0.1, max=600) @unit("s") float fade_seconds;
+    @default("textures/checker.png") string logo;
+    /// Time from one colour to the next.
+    @default(2.0) @range(min=0.1, max=600) @unit("s") float fade_seconds;
+  };
+
+  /// The game's top-level sections of project.yaml, one per field: the packager checks them
+  /// (packager check, ./build check-config) along with the engine's.
+  struct Sections {
+    Game game;
   };
 };

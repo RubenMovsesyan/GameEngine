@@ -17,6 +17,7 @@
   <h4>this page</h4>
   <a href="#what">What it is</a>
   <a href="#api">The API</a>
+  <a href="#plan">The incremental cook</a>
   <a href="#file">One file</a>
   <a href="#encoders">Encoders</a>
   <a href="#using">Using it</a>
@@ -28,15 +29,17 @@
 <p class="lede">
   Turning source assets into cooked ones, with no window and no GPU: the encoders, the KTX2
   writer, and the cook of one file or a whole directory. Shared by the
-  <a href="../../../apps/cooker/docs/index.html">cooker</a> (its window and <code>--cook</code>) and,
-  next, the packager. An app never uses another app, so this code is a lib.
+  <a href="../../../apps/cooker/docs/index.html">cooker</a> (its window and <code>--cook</code>) and the
+  <a href="../../../apps/packager/docs/index.html">packager</a> (<code>cook</code>, <code>check</code>). An app
+  never uses another app, so this code is a lib.
 </p>
 
 <h2 id="what">What it is</h2>
 <table>
   <tr><th>File</th><th>What it holds</th></tr>
   <tr><td><code>settings.hpp</code></td><td><code>cook::CookSettings</code>: format, quality, encoder, colour space; and their names</td></tr>
-  <tr><td><code>cook.hpp</code></td><td><code>cookPixels</code>, <code>cookSource</code>, <code>cookFile</code>, <code>cookDirectory</code>, <code>cookedPath</code>, <code>listSourceImages</code></td></tr>
+  <tr><td><code>cook.hpp</code></td><td><code>cookPixels</code>, <code>cookSource</code>, <code>cookFile</code>, <code>cookDirectory</code>, <code>cookedPath</code>, <code>cookMetadata</code>, <code>listSourceImages</code></td></tr>
+  <tr><td><code>plan.hpp</code></td><td>the incremental cook: <code>matchName</code>, <code>textureSettings</code>, <code>planCook</code>, <code>cookPlan</code></td></tr>
   <tr><td><code>encoder.hpp</code></td><td>the Encoder table (one row per library) and <code>fetchBlock()</code></td></tr>
   <tr><td><code>bc7enc_rdo_encoder.hpp</code></td><td>bc7enc (BC7) and rgbcx (BC4, BC5)</td></tr>
   <tr><td><code>ktx2_writer.hpp</code></td><td><code>Ktx2Texture</code> &rarr; <code>.ktx2</code> bytes or file</td></tr>
@@ -56,9 +59,43 @@ CookSummary cook::cookDirectory(const assets::AssetNames&amp; names, const CookS
                                 unsigned threads = 0, const CookProgress&amp; progress = {}, std::stop_token stop = {});
 // One file: decode, encode, write (through a temporary and a rename).
 std::expected&lt;CookedFile, std::string&gt; cook::cookFile(const path&amp; source, const path&amp; output, const CookSettings&amp; settings);</code></pre>
-<p>It always re-cooks. The metadata keys about the source, and the freshness check the engine runs on them,
-are the engine's (<code>assets/cooked.hpp</code>: <code>sourceMetadata</code>, <code>checkSource</code>); the
-packager's incremental cook will use the same check to skip what's current.</p>
+<p><code>cookDirectory</code> always re-cooks, with one setting for every file: the cooker's <code>--cook</code>.
+The project's cook, per texture and only what's out of date, is next.</p>
+
+<h2 id="plan">The incremental cook (<code>plan.hpp</code>)</h2>
+<p>A project's <code>cook:</code> section (engine.idl's <code>engine::Cook</code>, read like any other section)
+says how each texture is cooked:</p>
+<pre><code>cook:
+  textures:
+    defaults: { format: bc7, quality: normal, color: srgb }
+    rules:                     # every rule matching the name applies, later over earlier
+      - { match: "**/*_nor*", format: bc5, color: linear }
+      - { match: "ui/**", format: rgba8 }
+      - { match: "decals/**", color: both }   # one file in each colour space
+  threads: 0                   # files at once; 0: one per core</code></pre>
+<ul>
+  <li><strong><code>matchName(pattern, name)</code></strong> matches a glob against the asset name
+    (<code>textures/wood_nor.png</code>): <code>*</code> any run but <code>/</code>, <code>**</code> any run including
+    <code>/</code> (and <code>**/</code> also no directory at all), <code>?</code> one character but <code>/</code>.</li>
+  <li><strong><code>textureSettings(textures, name)</code></strong>: the defaults, then each matching rule's keys
+    over them, in order; a key the rule leaves out stays. One <code>CookSettings</code> per colour space (two for
+    <code>both</code>). BC5 or BC4 in sRGB is an error naming the texture: they hold data.</li>
+  <li><strong><code>planCook(names, cook)</code></strong>: every source image under the source root, its settings,
+    its cooked files (<code>cookedPath</code>), and for each a <code>reason</code> to cook it, empty when it's current.
+    Current means the file exists and records the same <code>gameengine.cook.settings</code>,
+    <code>.encoder</code> and <code>.version</code> (<code>cookMetadata(settings)</code>), and its source is
+    unchanged (the engine's <code>assets::cooked::checkSource</code>: size and time, else the bytes' hash). Only
+    each cooked file's header and metadata are read (<code>assets::ktx2::readMetadata</code>): planning the 48 test
+    textures takes milliseconds. A source that can't be cooked as configured, or whose cooked name another source
+    already has, is in <code>failed</code>.</li>
+  <li><strong><code>cookPlan(plan, threads)</code></strong> cooks the files that aren't current, carrying the plan's
+    failures into the summary. <code>cookDirectory</code> is <code>cookPlan(planAll(names, settings))</code>.</li>
+</ul>
+<p>Reasons read like: <code>missing</code>; <code>the source changed since it was cooked</code>;
+<code>cooked as format=BC7 quality=fast color=srgb, now format=BC7 quality=normal color=srgb</code>;
+<code>cooked with encoder bc7enc_rdo 1, now bc7enc_rdo 2</code>. A touched but unchanged source stays current
+(the hash decides), though its file isn't rewritten, so each plan hashes it again until something else re-cooks
+it. Files nothing cooks to any more (a source deleted, a rule changed from <code>both</code>) are left where they are.</p>
 
 <h2 id="file">One file</h2>
 <p>One file, in <code>cook::cookFile</code>:</p>
@@ -82,7 +119,7 @@ packager's incremental cook will use the same check to skip what's current.</p>
   KTX 2.0, laid out by the engine's <code>assets::ktx2</code> definitions (see the engine's
   <a href="../../../engine/docs/assets/ktx2.html">KTX2 page</a>): header, level index, a data format descriptor
   (colour model, sRGB or linear transfer, block shape), the key/value metadata, then the levels smallest first.
-  No Zstd yet. The metadata is what a later staleness check will compare:
+  No Zstd yet. The metadata is what <a href="#plan">the incremental cook</a> and the engine's cooked mode compare:
 </p>
 <table>
   <tr><th>key</th><th>example</th></tr>
@@ -138,7 +175,9 @@ its sources once, and a node that uses it</p>
     so each library is linked once.</li>
 </ul>
 <p>The tests are the cooker's <code>cooker_test</code> (<code>./check</code>, normal, ASan and TSan):
-the decoders' round trips, the KTX2 layout, whole directories in every naming layout.</p>
+the decoders' round trips, the KTX2 layout, whole directories in every naming layout, freshness, and the plan
+(globs, rules, each reason to re-cook). <code>./check</code> also cooks the game template twice with its packager:
+the second run must cook nothing.</p>
 
 <footer>Source: <code>src/libs/cook/</code></footer>
 </main>

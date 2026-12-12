@@ -151,6 +151,7 @@ struct GameEngine {
 
             std::vector<std::string> engine_sources = {
                 "src/engine/config/document.cpp",
+                "src/engine/config/sections.cpp",
                 "src/engine/config/project.cpp",
 
                 "src/engine/gpu/handle.cpp",

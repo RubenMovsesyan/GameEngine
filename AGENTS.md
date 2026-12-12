@@ -10,7 +10,8 @@ node's own `AGENTS.md` before working in it — this file covers only what spans
 build.cpp      the build script, C++23: a toolchain, the libraries, then the node recipes into binaries
 recipes/       build recipes shared by every build (ours, or a game's with the engine at
                external/GameEngine): toolchain.hpp (flags), idl.hpp (config schemas into C++
-               for any component), game.hpp (a game's binary), libraries.hpp (every library under
+               for any component), game.hpp (a game's binary), tools.hpp (a game's packager
+               and its ./build targets), libraries.hpp (every library under
                external/, registered once; compiled ones -- imgui, rapidyaml, bc7enc_rdo -- are
                components of their own, specs in libraries/)
 buildcpp/      git submodule, the build system (build.hpp)
@@ -31,6 +32,7 @@ src/
   engine/      node "engine": the game engine (src/engine/AGENTS.md). Depends on no node.
   apps/<name>/ application nodes, each built on the engine:
     cooker/    turns source assets into cooked ones (src/apps/cooker/AGENTS.md).
+    packager/  headless: cooks a project as its cook: section says, checks its file (src/apps/packager/AGENTS.md)
   libs/<name>/ code shared by several apps that isn't engine code:
     cook/      cooking with no window: encoders, KTX2 writer, cookDirectory (src/libs/cook/AGENTS.md)
     testing/   test scaffolding: generated assets (header only)

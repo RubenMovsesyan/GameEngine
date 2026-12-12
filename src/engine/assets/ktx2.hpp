@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <expected>
+#include <filesystem>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -166,5 +167,15 @@ struct View {
 // levelByteSize() long; the DFD and key/value ranges in bounds and well formed. Anything else
 // is an error, in words. Never throws, never reads outside `bytes`. Any thread.
 std::expected<View, std::string> parse(std::span<const u8> bytes);
+
+using Metadata = std::vector<std::pair<std::string, std::string>>;
+
+// The value of `key` in `metadata`, if it's there.
+std::optional<std::string_view> findValue(std::span<const std::pair<std::string, std::string>> metadata, std::string_view key);
+
+// Only the key/value data of the .ktx2 file `file`: its header and KVD are read, not its levels,
+// so it's cheap to call on every cooked file (the packager's incremental cook). Checks the
+// identifier and that the KVD is in the file and well formed; not that the rest would parse.
+std::expected<Metadata, std::string> readMetadata(const std::filesystem::path& file);
 
 } // namespace assets::ktx2

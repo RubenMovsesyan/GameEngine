@@ -73,8 +73,12 @@ profiles:
 <h2 id="sections">The engine's sections</h2>
 <table>
   <tr><th>Section</th><th>Struct</th><th>Read by</th></tr>
-  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: asset names (<code>source</code>, <code>cooked.dir</code>, <code>cooked.name</code>: <a href="../assets/asset_names.html">asset names</a>), <code>mode</code> (source or <a href="../assets/asset_names.html#cooked">cooked</a>), threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(project)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test and the game template do); the cooker, for where cooked files go</td></tr>
+  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: asset names (<code>source</code>, <code>cooked.dir</code>, <code>cooked.name</code>: <a href="../assets/asset_names.html">asset names</a>), <code>mode</code> (source or <a href="../assets/asset_names.html#cooked">cooked</a>), threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(project)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test and the game template do); the cooker and packager, for where cooked files go</td></tr>
+  <tr><td><code>cook:</code></td><td><code>engine::Cook</code>: <code>textures.defaults</code> (format, quality, color), <code>textures.rules</code> (a glob over the asset name, and the keys it changes), <code>threads</code></td><td>the <a href="../../../apps/packager/docs/index.html">packager</a>'s <code>cook</code>, through <a href="../../../libs/cook/docs/index.html#plan">libs/cook's plan</a>. Defined in the engine like every section, though the engine itself never reads it</td></tr>
 </table>
+<p>Each schema lists its top-level sections in a <code>Sections</code> struct (the engine's: <code>assets</code>,
+<code>cook</code>), which registers them when the program starts (<code>config::sections()</code>,
+<a href="schema.html#sections">the schema page</a>).</p>
 <p>The keys, with their defaults and ranges, are in <code>engine.idl</code>. An empty
 <code>assets:</code> gives exactly <code>LibraryConfig</code>'s defaults (but for
 <code>source</code>, <code>assets</code>, where a library without a project uses the working
@@ -126,7 +130,12 @@ explicit Game(app::Context&amp; app)
     in <code>errors()</code>, each once, however often the section is read.</li>
   <li>A program without <code>Application</code> (a tool, a test):
     <code>config::Project::parseArguments(argc, argv, baked)</code>, then
-    <code>config::Project project(arguments.options)</code>.</li>
+    <code>config::Project project(arguments.options)</code>. <code>ProjectOptions::log = false</code> keeps it from
+    logging errors as it finds them, for a program that prints <code>errors()</code> itself (the packager).</li>
+  <li><strong>Unknown sections aren't errors in a game:</strong> it reads only its own, and the others may be a
+    tool's. <code>project.checkSectionNames(known)</code> reports each top-level key (in the file, the chosen
+    profile and <code>--set</code>) not in <code>known</code>: the packager calls it with every registered section.
+    <code>project.profiles()</code> lists the profiles, so a tool can check each.</li>
 </ul>
 
 <h2 id="adding">Adding a setting</h2>

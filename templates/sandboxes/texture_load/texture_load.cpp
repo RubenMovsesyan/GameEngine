@@ -29,12 +29,11 @@
 //   ./run texture_load --dir <name>       another directory, an asset name under assets.source
 //   ./run texture_load --json <file>      also write the numbers as JSON
 //
-// Cook the textures first, both ways (the lookup takes the colour space from the name, below):
-//   ./run cooker --cook test_assets --out test_assets/.cooked --color srgb
-//   ./run cooker --cook test_assets --out test_assets/.cooked --color linear
+// Cook the textures first, as sandbox.yaml's cook: rules say:
+//   ./run packager cook --project templates/sandboxes/sandbox.yaml
 //
-// A texture whose file name has "_diff" is colour (sRGB); anything else is data (linear). Good
-// enough to measure with until per-texture cook settings exist.
+// Each texture is loaded in the colour space those rules cook it in: _nor and _arm maps as data
+// (linear), everything else as colour (sRGB).
 
 namespace {
 
@@ -90,7 +89,8 @@ struct TextureLoad {
                 if (entry.is_regular_file() && (extension == ".jpg" || extension == ".png" || extension == ".tga")) {
                     const auto name = config.names.name(entry.path());
                     if (name) {
-                        const bool colour = entry.path().filename().string().find("_diff") != std::string::npos;
+                        const std::string file = entry.path().filename().string();
+                        const bool colour = file.find("_nor") == std::string::npos && file.find("_arm") == std::string::npos;
                         names.push_back({*name, colour ? "srgb" : "linear"});
                     }
                 }

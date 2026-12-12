@@ -25,6 +25,10 @@ inline constexpr u32 kCookVersion = 1;
 // hold data, so they are never sRGB.
 std::expected<sg_pixel_format, std::string> cookedFormat(const CookSettings& settings);
 
+// What a cooked file records about how it was cooked: gameengine.cook.settings, .encoder and
+// .version. A file whose values differ was cooked another way (planCook re-cooks it).
+std::vector<std::pair<std::string, std::string>> cookMetadata(const CookSettings& settings);
+
 // Encodes every mip level of `pixels` (RGBA8 or SRGB8A8 with its chain built, as the engine's
 // image decoder returns it) with the settings' encoder. Any thread.
 std::expected<Ktx2Texture, std::string> cookPixels(const graphics::primitives::scene::PixelData& pixels, const CookSettings& settings);
@@ -77,10 +81,11 @@ struct CookSummary {
 using CookProgress = std::function<void(std::size_t done, std::size_t total)>;
 
 // Cooks every source image under the names' source root to where cookedPath() puts it, `threads`
-// at a time (0: one per hardware thread). Always cooks -- there's no staleness check yet. One
-// bad file fails alone; so does a source whose cooked name another already has (a flat
-// pattern, "{stem}_{variant}.ktx2", and two "wood.png"s). A stop request (`stop`) lets the
-// files already started finish and skips the rest.
+// at a time (0: one per hardware thread), all with `settings`. Always cooks: the incremental,
+// per-texture cook is planCook() + cookPlan() (plan.hpp). One bad file fails alone; so does a
+// source whose cooked name another already has (a flat pattern, "{stem}_{variant}.ktx2", and
+// two "wood.png"s). A stop request (`stop`) lets the files already started finish and skips
+// the rest.
 CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& settings, unsigned threads = 0, const CookProgress& progress = {}, std::stop_token stop = {});
 
 } // namespace cook

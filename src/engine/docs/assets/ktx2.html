@@ -133,7 +133,14 @@
         std::vector&lt;std::pair&lt;std::string, std::string&gt;&gt; metadata;
         std::optional&lt;std::string_view&gt; value(std::string_view key) const;
 };
-std::expected&lt;View, std::string&gt; parse(std::span&lt;const u8&gt; bytes);</code></pre>
+std::expected&lt;View, std::string&gt; parse(std::span&lt;const u8&gt; bytes);
+
+// Only the key/value data: the header and the KVD are read from the file, not the levels.
+std::expected&lt;Metadata, std::string&gt; readMetadata(const std::filesystem::path&amp; file);
+std::optional&lt;std::string_view&gt; findValue(std::span&lt;const std::pair&lt;std::string, std::string&gt;&gt; metadata, std::string_view key);</code></pre>
+<p><code>readMetadata</code> is for looking at many cooked files cheaply (the packager's incremental cook asks each
+one how it was cooked): it checks the identifier and that the key/value data is in the file and well formed, not
+that the rest would parse.</p>
 <p><code>parse</code> accepts exactly what the engine can load &mdash; the files the cooker writes &mdash; and
 says in words what's wrong with anything else:</p>
 <ul>

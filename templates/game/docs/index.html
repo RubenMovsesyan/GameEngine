@@ -43,13 +43,15 @@ names</a>), and exits with 1 if that fails. It is small on purpose. Each later r
 ./run --profile fast               # the fast profile over project.yaml
 ./run --set game.fade_seconds=5    # one key
 ./run --check-config               # read every section, check game.logo's file exists, no window
-../../run cooker --cook --project project.yaml   # cook assets/ into .cooked/
-./run --profile cooked             # load the cooked textures where they're fresh</code></pre>
+./build cook                       # cook what's missing or out of date into .cooked/ (cook: rules)
+./run --profile cooked             # load the cooked textures where they're fresh
+./build check-config               # the packager checks every section of every profile, the game's too
+./build help                       # the targets</code></pre>
 
 <h2 id="files">The files</h2>
 <table>
   <tr><th>File</th><th>What it is</th></tr>
-  <tr><td><code>build.cpp</code></td><td>The build (buildcpp). It registers the libraries, the engine (<code>gameengine::GameEngine</code>) and the game (<code>gameengine::Game</code>, <code>recipes/game.hpp</code>): sources, the project file baked in, the game's schemas. It also declares what the game's code includes (<code>nodes</code>, <code>externals</code>).</td></tr>
+  <tr><td><code>build.cpp</code></td><td>The build (buildcpp). It registers the libraries, the engine (<code>gameengine::GameEngine</code>) and the game (<code>gameengine::Game</code>, <code>recipes/game.hpp</code>): sources, the project file baked in, the game's schemas. Then the game's tools (<code>gameengine::tools()</code>, <code>recipes/tools.hpp</code>): the <a href="../../../src/apps/packager/docs/index.html">packager</a> with the game's schemas linked in, in <code>.build/bin/tools/</code>, and the targets <code>cook</code> and <code>check-config</code>. It also declares what the game's code includes (<code>nodes</code>, <code>externals</code>).</td></tr>
   <tr><td><code>engine.hpp</code></td><td>Where the engine is: the <code>#include</code>s of its recipes, and <code>kEngineRoot</code>. The only file that changes when the engine moves.</td></tr>
   <tr><td><code>project.yaml</code></td><td>Every setting, by section (<a href="../../../src/engine/docs/config/project.html">project file</a>). The engine's sections are defined in the engine's <code>engine.idl</code>.</td></tr>
   <tr><td><code>assets/</code></td><td>The game's source assets: <code>assets.source</code>. Names are paths inside it. Cooked files go to <code>.cooked/</code> (ignored), mirroring it, as <code>assets.cooked</code> says.</td></tr>
@@ -75,7 +77,8 @@ engine checkout is never written to.</p>
 <ul>
   <li><code>./check</code> builds the template in its own directory, with the engine at
     <code>../..</code>, into <code>templates/game/.build/</code> (ignored), then runs
-    <code>--check-config</code>. The first run compiles the engine a second time there.</li>
+    <code>--check-config</code> and <code>./build check-config</code>, and cooks its textures twice into a
+    temporary directory: the second time must cook nothing. The first run compiles the engine a second time there.</li>
   <li><code>./check gpu</code> also runs the game for 60 frames with the <code>fast</code>
     profile.</li>
   <li><code>tools/check_deps.py</code> checks the game's includes against the

@@ -61,7 +61,8 @@
   default layout, <code>&lt;out&gt;/&lt;path relative to dir&gt;@&lt;srgb|linear&gt;.ktx2</code>, out being
   <code>.cooked</code>. The colour space is in the name because one image can be wanted both ways. A bad file fails
   alone, and so does a file whose cooked name another already has (a flat pattern); the exit code is 1 if any did.
-  It always re-cooks &mdash; there is no staleness check yet.
+  It always re-cooks, with the one setting given. To cook a project as its <code>cook:</code> rules say, and only
+  what's out of date, use the <a href="../../packager/docs/index.html">packager</a>.
 </p>
 
 <p>The cooking itself is <a href="../../../libs/cook/docs/index.html">libs/cook</a>
@@ -199,11 +200,10 @@ static constexpr std::array&lt;std::string_view, 4&gt; externals = {"sokol", "so
 <h2 id="next">What comes next</h2>
 
 <ul>
-  <li>The engine side: a <code>.ktx2</code> loader and the lookup from a source path to its cooked file.</li>
-  <li>A staleness check from the metadata, so a cook skips what's current.</li>
   <li>Zstd supercompression (and bc7enc_rdo's RDO pass, which only pays off under it).</li>
-  <li>Images embedded in <code>.glb</code> files; a per-texture settings sidecar.</li>
-  <li>The window: a difference view, per-texture settings, cooked/stale state per file in the browser.</li>
+  <li>Images embedded in <code>.glb</code> files.</li>
+  <li>The window: a difference view; with <code>--project</code>, each texture's settings from the project's
+    <code>cook:</code> rules and its cooked/stale state in the browser (libs/cook's <code>planCook</code> has both).</li>
   <li>More encoders (ISPC, Compressonator, NVTT) as rows in <code>libs/cook</code>'s table.</li>
 </ul>
 

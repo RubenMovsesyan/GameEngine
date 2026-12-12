@@ -12,6 +12,12 @@ assets:
     name: "{path}@{variant}.ktx2"   # ... as .cooked/textures/checker.png@srgb.ktx2
     # Next to the sources instead: dir: assets, name: "{dir}/{stem}.{variant}.ktx2"
 
+cook:                       # how ./build cook cooks assets/ (engine.idl: engine::Cook)
+  textures:
+    defaults: { format: bc7, quality: normal, color: srgb }
+    rules:                  # every rule that matches a texture's name applies, later over earlier
+      - { match: "**/*_nor*", format: bc5, color: linear }
+
 game:
   logo: textures/checker.png  # an asset name: relative to assets.source
   colors:
@@ -24,4 +30,4 @@ profiles:
   fast:                     # ./run --profile fast
     game: { fade_seconds: 0.25 }
   cooked:                   # ./run --profile cooked: textures from .cooked/, where they're fresh
-    assets: { mode: cooked }  # (cook first: ../../run cooker --cook --project project.yaml)
+    assets: { mode: cooked }  # (cook first: ./build cook)

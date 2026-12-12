@@ -11,9 +11,9 @@ The cooking itself (encoders, KTX2 writer, cookDirectory) is the lib `src/libs/c
 the engine's decoder, encodes each mip level (bc7enc_rdo) and writes a KTX2 per image where
 the project's asset names say (`assets.cooked`, `assets::AssetNames`; without a project,
 `.cooked/<path>@<color>.ktx2`). The window does the same for the selected image (or all) and shows it next to its
-source with its PSNR. Not yet: a staleness check (it always re-cooks), Zstd, embedded glTF
-images, and the engine reading cooked files. Docs:
-`docs/index.html` here.
+source with its PSNR. It always re-cooks, with one setting for every file: the project's
+per-texture rules and the incremental cook are the packager's (`src/apps/packager`,
+libs/cook's `plan.hpp`). Not yet: Zstd, embedded glTF images. Docs: `docs/index.html` here.
 
 ## Dependencies
 
@@ -24,10 +24,10 @@ declared where it's used (an encoder: `libs/cook`), not in the engine (check its
 
 What belongs where as cooking lands:
 - **Engine:** anything the game needs at run time -- the cooked file format's definitions
-  (`engine/assets/ktx2.hpp`, already there), the KTX2 reader/loader, the cooked-asset lookup.
-  The engine must load cooked files without this app.
+  and reader (`engine/assets/ktx2.hpp`), the freshness check (`assets/cooked.hpp`), the
+  cooked-asset lookup. The engine loads cooked files without this app.
 - **libs/cook:** everything that only produces cooked files and the packager needs too --
-  encoders, the KTX2 writer, cookDirectory, the staleness check to come.
+  encoders, the KTX2 writer, cookDirectory, the incremental cook (`plan.hpp`).
 - **Here:** the GUI and the `--cook` command line.
 
 ## Layout

@@ -30,15 +30,15 @@ std::vector<std::pair<std::string, std::string>> sourceMetadata(const std::files
     };
 }
 
-SourceCheck checkSource(const ktx2::View& cooked, const std::filesystem::path& source) {
+SourceCheck checkSource(std::span<const std::pair<std::string, std::string>> metadata, const std::filesystem::path& source) {
     std::error_code error;
     const bool exists = std::filesystem::is_regular_file(source, error);
     if (!exists) {
         return {Freshness::NoSource, {}};
     }
-    const auto size = cooked.value(kSourceSize);
-    const auto mtime = cooked.value(kSourceMtime);
-    const auto hash = cooked.value(kSourceHash);
+    const auto size = ktx2::findValue(metadata, kSourceSize);
+    const auto mtime = ktx2::findValue(metadata, kSourceMtime);
+    const auto hash = ktx2::findValue(metadata, kSourceHash);
     if (!size || !mtime || !hash) {
         return {Freshness::Stale, "it doesn't record what it was cooked from"};
     }

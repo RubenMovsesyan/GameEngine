@@ -211,6 +211,26 @@ class GenerateTest(unittest.TestCase):
                          r'std::string s = "a \"q\" \\ b";', "::E e = ::E::y;", "bool b = false;"]:
             self.assertIn(expected, header)
 
+    def test_sections_register(self) -> None:
+        files = Files()
+        self.addCleanup(files.tmp.cleanup)
+        idl = files.write("g.idl", "module g { struct Game { long a; }; struct Sections { Game game; }; };")
+        source = gen_cpp.source(parse.parse_file(idl), "g", "g.idl")
+        self.assertIn("#include <engine/config/sections.hpp>", source)
+        self.assertIn('config::registerSection({"game", &config::structInfo<::g::Game>()', source)
+        plain = gen_cpp.source(parse.parse_file(files.write("p.idl", "struct S { long a; };")), "p", "p.idl")
+        self.assertNotIn("registerSection", plain)  # no Sections struct: nothing registered
+
+    def test_sections_fields_are_structs(self) -> None:
+        files = Files()
+        self.addCleanup(files.tmp.cleanup)
+        for body in ["long game;", "@optional Game game;", "sequence<Game> game;"]:
+            idl = files.write("bad.idl", f"struct Game {{ long a; }}; struct Sections {{ {body} }};")
+            with self.assertRaises(parse.IdlError) as raised:
+                gen_cpp.source(parse.parse_file(idl), "bad", "bad.idl")
+            self.assertIn("a section is a struct", str(raised.exception))
+
+
 
 if __name__ == "__main__":
     unittest.main()

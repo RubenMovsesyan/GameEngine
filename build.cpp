@@ -5,6 +5,7 @@
 #include "src/engine/build_recipe.hpp"
 #include "src/libs/cook/build_recipe.hpp"
 #include "src/apps/cooker/build_recipe.hpp"
+#include "src/apps/packager/build_recipe.hpp"
 #include "templates/sandboxes/recipe.hpp"
 
 #include <filesystem>
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
 	// Applications (src/apps/<name>): each its own component, built on the engine's exports.
 	auto cook = build.component<cook_lib::Cook>({.root = ".", .options = {.engine = &engine, .libraries = &libraries}});
 	build.component<cooker::Cooker>({.root = ".", .options = {.engine = &engine, .cook = &cook, .libraries = &libraries, .bin_dir = bin / "apps"}});
+	build.component<packager::Packager>({.root = ".", .options = {.engine = &engine, .cook = &cook, .libraries = &libraries, .bin_dir = bin / "apps"}});
 
 	build.build();
 

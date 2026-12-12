@@ -43,6 +43,8 @@ struct Game {
                 BuildGroup& group;
                 Task& binary;
                 std::filesystem::path binary_path;
+                std::vector<Task*> schemas;   // the objects generated from options.schemas: the tools link them too
+                std::filesystem::path project; // the project file, absolute; empty: none
         };
 
         static Exports configure(Component& component, const Options& options) {
@@ -53,10 +55,11 @@ struct Game {
             options.engine->use(group); // <engine/...>, <idl/engine.hpp>, the engine's externals and links
             options.libraries->use(group, options.externals);
             group.addInclude(Include<Direct>(component.source("src")));
+            std::filesystem::path project;
             if (!options.project.empty()) {
                 // Single-quoted: buildcpp's commands go through the shell.
-                const std::string project = std::filesystem::absolute(component.source(options.project)).lexically_normal().string();
-                group.addCompileFlag("'-DGAMEENGINE_PROJECT=\"" + project + "\"'");
+                project = std::filesystem::absolute(component.source(options.project)).lexically_normal();
+                group.addCompileFlag("'-DGAMEENGINE_PROJECT=\"" + project.string() + "\"'");
             }
 
             std::vector<std::filesystem::path> schemas;
@@ -80,7 +83,7 @@ struct Game {
                 binary.depends_on(object);
             }
             options.libraries->link(binary, {GameEngine::externals, options.externals});
-            return {group, binary, binary_path};
+            return {group, binary, binary_path, generated.objects, project};
         }
 };
 

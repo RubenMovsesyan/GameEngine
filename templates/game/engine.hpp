@@ -10,6 +10,7 @@
 #include "../../recipes/toolchain.hpp"
 #include "../../src/engine/build_recipe.hpp"
 #include "../../recipes/game.hpp" // after the engine's recipe, which it builds on
+#include "../../recipes/tools.hpp" // the packager, with the game's schemas: ./build cook, ./build check-config
 
 namespace game_build {
 // The engine's root, as the #includes above spell it (./build --engine <dir> overrides it).

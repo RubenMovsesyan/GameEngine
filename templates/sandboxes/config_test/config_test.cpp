@@ -12,6 +12,7 @@
 #include <engine/assets/asset_library.hpp>
 #include <engine/config/project.hpp>
 #include <engine/config/schema.hpp>
+#include <engine/config/sections.hpp>
 #include <idl/config_test.hpp>
 #include <idl/engine.hpp>
 
@@ -408,6 +409,40 @@ void engineSections() {
     CHECK(fallback.names.layout().cooked_name == "{path}@{variant}.ktx2");
     std::printf("ok    engine sections: assets: -> assets::LibraryConfig\n");
 }
+// The section registry (engine.idl's Sections, registered by generated code), a project's
+// profiles, and the check for top-level keys no schema defines.
+void sections(const fs::path& dir) {
+    std::vector<std::string_view> names;
+    for (const config::SectionInfo& section : config::sections()) {
+        names.push_back(section.name);
+    }
+    CHECK((names == std::vector<std::string_view>{"assets", "cook"}));
+    CHECK(config::sections().size() == 2 && config::sections()[1].type == &config::structInfo<engine::Cook>());
+    CHECK(config::duplicateSections().empty());
+
+    const fs::path file = writeFile(dir / "sections.yaml", R"(assets: {}
+bogus: 1
+profiles:
+  first: { other: 2 }
+  second: { assets: { hot_reload: true } }
+)");
+    const config::Project base(config::ProjectOptions{.file = file});
+    CHECK((base.profiles() == std::vector<std::string>{"first", "second"}));
+    base.checkSectionNames(names);
+    CHECK(base.errors().list().size() == 1 && mentions(base.errors(), "no schema in this program defines a section `bogus`"));
+    const config::Project first(config::ProjectOptions{.file = file, .profile = "first", .sets = {"third.x=1"}});
+    first.checkSectionNames(names);
+    CHECK(first.errors().list().size() == 3 && mentions(first.errors(), "`other`") && mentions(first.errors(), "`third`"));
+    for (const config::SectionInfo& section : config::sections()) {
+        section.read(first); // reads each the way project.section<T>() does: no errors here
+    }
+    CHECK(first.errors().list().size() == 3);
+
+    // A second schema declaring a known name: kept out, and listed.
+    config::registerSection({"assets", &config::structInfo<engine::Cook>(), nullptr});
+    CHECK(config::sections().size() == 2 && config::duplicateSections().size() == 1);
+    std::printf("ok    sections: the registry, profiles, unknown sections\n");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -432,6 +467,7 @@ int main(int argc, char** argv) {
     project(dir);
     arguments(dir);
     engineSections();
+    sections(dir);
     fs::remove_all(dir);
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

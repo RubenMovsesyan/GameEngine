@@ -7,16 +7,12 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
-#include <map>
-#include <mutex>
 #include <string_view>
 #include <system_error>
-#include <thread>
 
 namespace cook {
 
@@ -61,6 +57,15 @@ std::expected<sg_pixel_format, std::string> cookedFormat(const CookSettings& set
     return std::unexpected("unknown texture format");
 }
 
+std::vector<std::pair<std::string, std::string>> cookMetadata(const CookSettings& settings) {
+    const Encoder& coder = encoder(settings.encoder);
+    return {
+        {"gameengine.cook.settings", settingsText(settings)},
+        {"gameengine.cook.encoder", std::string(coder.name) + " " + std::to_string(coder.version)},
+        {"gameengine.cook.version", std::to_string(kCookVersion)},
+    };
+}
+
 std::expected<Ktx2Texture, std::string> cookPixels(const PixelData& pixels, const CookSettings& settings) {
     const auto format = cookedFormat(settings);
     if (!format) {
@@ -98,11 +103,7 @@ std::expected<Ktx2Texture, std::string> cookPixels(const PixelData& pixels, cons
         }
         texture.levels.push_back(std::move(*encoded));
     }
-    texture.metadata = {
-        {"gameengine.cook.settings", settingsText(settings)},
-        {"gameengine.cook.encoder", std::string(coder.name) + " " + std::to_string(coder.version)},
-        {"gameengine.cook.version", std::to_string(kCookVersion)},
-    };
+    texture.metadata = cookMetadata(settings);
     return texture;
 }
 
@@ -172,63 +173,6 @@ std::vector<std::filesystem::path> listSourceImages(const std::filesystem::path&
     }
     std::ranges::sort(files);
     return files;
-}
-
-CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& settings, unsigned threads, const CookProgress& progress, std::stop_token stop) {
-    const std::filesystem::path& root = names.layout().source_root;
-    std::vector<std::filesystem::path> sources = listSourceImages(root.empty() ? std::filesystem::path(".") : root);
-
-    // Each source's cooked file, decided up front: a pattern that gives two sources one name
-    // fails the later ones (in sorted order), rather than letting them overwrite each other.
-    CookSummary summary;
-    std::vector<std::filesystem::path> outputs;
-    std::map<std::filesystem::path, std::filesystem::path> claimed; // output -> its source
-    std::erase_if(sources, [&](const std::filesystem::path& relative) {
-        const auto output = cookedPath(names, relative, settings);
-        if (!output) {
-            summary.failed.emplace_back(relative, "has no cooked name (assets.cooked.name)");
-            return true;
-        }
-        const auto [it, fresh] = claimed.emplace(*output, relative);
-        if (!fresh) {
-            summary.failed.emplace_back(relative, "cooks to " + output->string() + ", as " + it->second.string() + " does (assets.cooked.name gives them one name)");
-            return true;
-        }
-        outputs.push_back(*output);
-        return false;
-    });
-    const std::size_t total = sources.size() + summary.failed.size();
-
-    if (threads == 0) {
-        threads = std::max(1u, std::thread::hardware_concurrency());
-    }
-    threads = std::min<unsigned>(threads, std::max<std::size_t>(sources.size(), 1));
-
-    std::mutex mutex;
-    std::atomic<std::size_t> next{0};
-    {
-        std::vector<std::jthread> workers;
-        for (unsigned i = 0; i < threads; ++i) {
-            workers.emplace_back([&] {
-                for (std::size_t index = next++; index < sources.size() && !stop.stop_requested(); index = next++) {
-                    const std::filesystem::path& relative = sources[index];
-                    auto result = cookFile(names.source(relative), outputs[index], settings);
-                    const std::scoped_lock lock(mutex);
-                    if (result) {
-                        summary.cooked.push_back(std::move(*result));
-                    } else {
-                        summary.failed.emplace_back(relative, result.error());
-                    }
-                    if (progress) {
-                        progress(summary.cooked.size() + summary.failed.size(), total);
-                    }
-                }
-            });
-        }
-    } // joins
-    std::ranges::sort(summary.cooked, {}, &CookedFile::source);
-    std::ranges::sort(summary.failed);
-    return summary;
 }
 
 } // namespace cook

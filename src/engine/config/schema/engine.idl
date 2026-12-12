@@ -3,8 +3,6 @@
 // types. A key added here is documented here: the /// lines are its description, in the
 // generated tables too. See src/engine/docs/config/project.html.
 module engine {
-  /// Where the AssetLibrary's bookkeeping runs (decodes collected, evictions chosen, files
-  /// checked); GPU uploads and frees stay on the frame thread either way.
   /// Which file a name loads (assets::AssetMode).
   enum AssetMode {
     /// The source file, always.
@@ -15,6 +13,8 @@ module engine {
     cooked
   };
 
+  /// Where the AssetLibrary's bookkeeping runs (decodes collected, evictions chosen, files
+  /// checked); GPU uploads and frees stay on the frame thread either way.
   enum AssetThreading {
     /// All of it inside update(): for games with few assets.
     frame_thread,
@@ -66,5 +66,78 @@ module engine {
     @default(FALSE) boolean hot_reload;
     /// Time between hot-reload file checks.
     @default(0.5) @range(min=0.01, max=60) @unit("s") float hot_reload_interval;
+  };
+
+  // --- cook: how the packager (and the cooker, given --project) cooks sources ---------------
+
+  /// The GPU format a texture is cooked to.
+  enum TextureFormat {
+    /// Colour, with or without alpha; 1 byte a pixel.
+    bc7,
+    /// Two channels (red, green): normal maps; 1 byte a pixel. Data only: color must be linear.
+    bc5,
+    /// One channel (red): roughness, occlusion, masks; half a byte a pixel. Data only.
+    bc4,
+    /// Uncompressed: UI, pixel art, anything block compression would visibly hurt; 4 bytes a pixel.
+    rgba8
+  };
+
+  /// How hard the encoder tries: slower is better.
+  enum CookQuality {
+    /// Quick, for iterating.
+    fast,
+    normal,
+    /// The slowest and best: for shipping.
+    high
+  };
+
+  /// Which colour space a texture is cooked in: what it will be loaded as (the engine asks for
+  /// a texture as "srgb" colour or "linear" data, and loads the cooked file that matches).
+  enum CookColor {
+    /// Colour: base colour, UI.
+    srgb,
+    /// Data: normals, roughness, metalness, masks.
+    linear,
+    /// Both files, for an image used both ways.
+    both
+  };
+
+  /// How a texture is cooked.
+  struct TextureCook {
+    @default(bc7) TextureFormat format;
+    @default(normal) CookQuality quality;
+    @default(srgb) CookColor color;
+  };
+
+  /// One rule: the textures whose name matches get its settings, over the defaults and any
+  /// earlier rule. A setting the rule leaves out stays as it was.
+  struct TextureRule {
+    /// A glob over the asset name ("textures/wood_nor.png"): * is any run of characters but /,
+    /// ** any run including /, ? one character.
+    string match;
+    @optional TextureFormat format;
+    @optional CookQuality quality;
+    @optional CookColor color;
+  };
+
+  /// cook.textures: every source image under assets.source (PNG, JPEG, TGA, BMP).
+  struct TextureCooking {
+    /// Settings for every texture no rule changes.
+    TextureCook defaults;
+    /// Applied in order; for each texture, every matching rule, the later over the earlier.
+    sequence<TextureRule> rules;
+  };
+
+  /// cook: what the packager cooks, and how.
+  struct Cook {
+    TextureCooking textures;
+    /// Files cooked at once; 0 picks one per core.
+    @default(0) @range(min=0, max=256) unsigned long threads;
+  };
+
+  /// The engine's top-level sections of the project file, one per field (config::sections()).
+  struct Sections {
+    Assets assets;
+    Cook cook;
   };
 };

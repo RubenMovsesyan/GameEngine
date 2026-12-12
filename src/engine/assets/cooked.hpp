@@ -41,9 +41,12 @@ struct SourceCheck {
         std::string reason; // for Stale, in words
 };
 
-// Whether the cooked file `cooked` (parsed) still stands for `source`. Size and modification
+// Whether a cooked file -- its metadata, or parsed -- still stands for `source`. Size and modification
 // time first; when only the time differs (a checkout, a copy), the source's bytes are hashed --
 // read, not decoded. Any thread.
-SourceCheck checkSource(const ktx2::View& cooked, const std::filesystem::path& source);
+SourceCheck checkSource(std::span<const std::pair<std::string, std::string>> metadata, const std::filesystem::path& source);
+inline SourceCheck checkSource(const ktx2::View& cooked, const std::filesystem::path& source) {
+    return checkSource(cooked.metadata, source);
+}
 
 } // namespace assets::cooked

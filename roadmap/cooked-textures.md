@@ -48,10 +48,20 @@ Test textures: `python3 tools/fetch_test_assets.py` (into the gitignored `test_a
   - Different mtime but matching hash: skip, and touch.
   - Any setting, encoder version or cook version differs: re-cook.
 - `--cook` and Cook all then skip up-to-date files and report "n up to date".
+
+  *Done 2026-12-12 in the packager, not the cooker* (libs/cook `planCook`; project-config.md
+  step 7): it reads only the KVD, compares settings, encoder and cook version, then the
+  engine's `checkSource`. A touched-but-same source is skipped but not re-recorded, so it is
+  hashed again on each plan. `--prune` and the browser's per-file state are still to do.
 - Delete cooked files whose source is gone (`--prune`).
 - The browser shows cooked / stale / failed per file.
 
 ## 4. Per-texture settings
+
+*Decided and done 2026-12-12 (project-config.md step 7), differently:* no sidecars. The
+project file's `cook.textures.rules` (globs over asset names, in order) give each texture its
+settings; the packager's incremental cook records them in the cooked file and re-cooks on a
+change. What's below is the earlier thinking.
 
 - One global `CookSettings` today. Real assets need per-texture choices: format, quality,
   colour space, max size, mips on/off.

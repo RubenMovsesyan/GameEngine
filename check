@@ -4,7 +4,8 @@
 #   ./check              the node dependency check (tools/check_deps.py), the IDL compiler's tests
 #                        (tools/idl), build, asset_test, config_test and cooker_test, and all three
 #                        again under ASan + UBSan and under ThreadSanitizer; then the game template
-#                        built in place and its project file checked (no window;
+#                        built in place, its project file checked and its textures cooked by its
+#                        packager, twice: the second cooks nothing (no window;
 #                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
 #                        allocator)
 #   ./check gpu          + render_test (image vs. golden), the game template (60 frames), asset_stress and the apps (each opens,
@@ -101,12 +102,22 @@ deps() {
 # The game template (templates/game), from the outside in: built in its own directory against
 # the engine at ../.. the way a game builds against external/GameEngine, into its own .build/
 # (the first time compiles the engine again there). Then its project file, read with every
-# section it knows. No window.
+# section it knows, by the game and by its packager (./build check-config); and the packager's
+# incremental cook, twice into a temporary directory: the second run must cook nothing. No window.
 GAME=templates/game/.build/bin/game
+PACKAGER=templates/game/.build/bin/tools/packager
 game_template() {
-	step "game template: build in place (templates/game, --engine ../..), check its project file"
+	step "game template: build in place (templates/game, --engine ../..), check its project file, cook twice"
 	(cd templates/game && { [ -x ./build ] || clang++ -std=c++23 build.cpp -o build; } && ./build -j "$JOBS")
 	run "$GAME" --check-config
+	run sh -c 'cd templates/game && ./build check-config'
+	cooked_dir=$(mktemp -d)
+	run "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
+	if ! "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir" | grep -q 'cooked 0, 1 current, 0 failed'; then
+		echo "FAILED: the packager cooked the template's texture again, though nothing changed"
+		exit 1
+	fi
+	rm -rf "$cooked_dir"
 }
 
 quick() {
@@ -144,12 +155,12 @@ gpu() {
 	fi
 	step "game template: 60 frames, the fast profile"
 	run "$GAME" --profile fast --frames 60
-	# Cooked mode end to end: the cooker cooks the template's assets (into a temporary directory,
+	# Cooked mode end to end: the packager cooks the template's assets (into a temporary directory,
 	# not its .cooked/), and the game, run with --profile cooked, loads the cooked file in the
 	# source's place -- under the validation layer, and with the lookup's debug line to prove it.
 	step "game template, cooked: cook its assets, then --profile cooked (validation layer)"
 	cooked_dir=$(mktemp -d)
-	run .build/bin/apps/cooker --cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
+	run "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
 	validated_run env GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 30
 	if ! env LOG_LEVEL=DEBUG GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 5 2>&1 | grep -q 'checker.png: cooked,'; then
 		echo "FAILED: the game didn't load textures/checker.png's cooked file"

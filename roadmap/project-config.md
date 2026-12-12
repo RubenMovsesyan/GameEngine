@@ -288,7 +288,7 @@ assets:
 
 cook:
   textures:
-    default: { format: bc7, quality: normal }
+    defaults: { format: bc7, quality: normal }   # `default` is a C++ keyword: the IDL refuses it
     rules:
       - { match: "**/*_nor*", format: bc5 }
 
@@ -305,7 +305,7 @@ profiles:                  # each one is an overlay on everything above
     assets: { mode: cooked }
   release:
     assets: { mode: packed, hot_reload: false }
-    cook: { textures: { default: { quality: high } } }
+    cook: { textures: { defaults: { quality: high } } }
     graphics: { validation: false }
 ```
 
@@ -636,6 +636,25 @@ parse.
    - Incremental cooking with the cook rules from the config (this replaces
      cooked-textures.md section 4's sidecar idea).
    - The consumer check now cooks, and runs the template with `--profile cooked`.
+
+   *Done 2026-12-12* (src/apps/packager/docs/index.html, libs/cook's docs#plan):
+   - `cook:` in engine.idl (`engine::Cook`: `textures.defaults`, `textures.rules` -- a glob
+     over the asset name and the keys it changes, later rules over earlier -- and `threads`;
+     `color: both` cooks one file per colour space).
+   - libs/cook `plan.hpp`: `planCook` decides per cooked file whether it's current (its
+     recorded settings, encoder and cook version, and the engine's `checkSource`), reading
+     only headers and metadata (`ktx2::readMetadata`); `cookPlan` cooks the rest.
+   - `apps/packager`: `cook` and `check` (every section of every profile, unknown top-level
+     keys, duplicate section names). How a tool knows a game's sections: each schema's
+     `Sections` struct registers its fields at start-up (`config::sections()`), so linking the
+     game's generated objects is enough.
+   - `gameengine::tools()` (recipes/tools.hpp) builds the game's packager and names
+     `./build cook` and `./build check-config`; the template uses it. `./check` runs
+     check-config there and cooks twice (the second must cook nothing); `./check gpu` cooks
+     with it and runs `--profile cooked`.
+   - Not done: the cooker's window doesn't use the rules yet (it cooks with the panel's one
+     setting); cooked files nothing produces any more aren't removed; `./build cook` passes
+     words only, so no `--set` through it.
 8. **Packs.**
    - the pack format and its reader in the engine;
    - the writer and `package` in the packager;

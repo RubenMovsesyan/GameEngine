@@ -15,6 +15,7 @@
 #include <libs/cook/cook.hpp>
 #include <libs/cook/decode.hpp>
 #include <libs/cook/encoder.hpp>
+#include <libs/cook/plan.hpp>
 
 #include <engine/assets/cooked.hpp>
 #include <engine/assets/ktx2.hpp>
@@ -480,6 +481,89 @@ void testFreshness(const std::filesystem::path& dir) {
     CHECK(cooked::hex64(cooked::fnv1a64(std::vector<u8>{'a'})) == "af63dc4c8601ec8c"); // FNV-1a's published value for "a"
 }
 
+void testMatchName() {
+    CHECK(cook::matchName("textures/wood.png", "textures/wood.png"));
+    CHECK(!cook::matchName("textures/wood.png", "textures/wood.jpg"));
+    CHECK(cook::matchName("*.png", "wood.png"));
+    CHECK(!cook::matchName("*.png", "textures/wood.png")); // * stops at /
+    CHECK(cook::matchName("**/*.png", "textures/wood.png"));
+    CHECK(cook::matchName("**/*.png", "wood.png"));           // **/ as no directory
+    CHECK(cook::matchName("**/*_nor*", "a/b/c/wood_nor_gl_1k.jpg"));
+    CHECK(!cook::matchName("**/*_nor*", "a/b/wood_diff.jpg"));
+    CHECK(cook::matchName("ui/**", "ui/icons/x.png"));
+    CHECK(!cook::matchName("ui/**", "uix/a.png"));
+    CHECK(cook::matchName("**", "anything/at/all.png"));
+    CHECK(cook::matchName("t?xtures/*", "textures/a.png"));
+    CHECK(!cook::matchName("a?b", "a/b"));                    // ? isn't /
+    CHECK(cook::matchName("", ""));
+    CHECK(!cook::matchName("", "a"));
+}
+
+void testTextureSettings() {
+    using cook::TextureFormat;
+    engine::TextureCooking textures;
+    textures.defaults = {.format = engine::TextureFormat::bc7, .quality = engine::CookQuality::fast, .color = engine::CookColor::srgb};
+    textures.rules = {
+        {.match = "**/*_nor*", .format = engine::TextureFormat::bc5, .color = engine::CookColor::linear},
+        {.match = "ui/**", .format = engine::TextureFormat::rgba8},
+        {.match = "ui/hq/**", .quality = engine::CookQuality::high},
+        {.match = "**/*_both*", .color = engine::CookColor::both},
+    };
+    const auto plain = cook::textureSettings(textures, "a/wood.png");
+    CHECK(plain && plain->size() == 1 && plain->front().format == TextureFormat::BC7 && plain->front().quality == cook::CookQuality::Fast &&
+          plain->front().color_space == ColorSpace::Srgb);
+    const auto normal = cook::textureSettings(textures, "a/wood_nor.png");
+    CHECK(normal && normal->size() == 1 && normal->front().format == TextureFormat::BC5 && normal->front().color_space == ColorSpace::Linear);
+    const auto ui = cook::textureSettings(textures, "ui/hq/logo.png"); // two rules: each sets its own key
+    CHECK(ui && ui->front().format == TextureFormat::RGBA8 && ui->front().quality == cook::CookQuality::High);
+    const auto both = cook::textureSettings(textures, "x_both.png");
+    CHECK(both && both->size() == 2 && (*both)[0].color_space == ColorSpace::Srgb && (*both)[1].color_space == ColorSpace::Linear);
+    const auto bad = cook::textureSettings(textures, "x_nor_both.png"); // BC5 in sRGB: refused, by name
+    CHECK(!bad && bad.error().find("bc5") != std::string::npos && bad.error().find("srgb") != std::string::npos);
+}
+
+// planCook: what's missing, current, and stale for which reason; cookPlan cooks only the stale.
+void testPlan(const std::filesystem::path& dir) {
+    const std::filesystem::path root = dir / "plan";
+    std::filesystem::create_directories(root / "t");
+    testing::writeTga(root / "t" / "a.tga", 32, 1);
+    testing::writeTga(root / "t" / "b_nor.tga", 16, 2);
+    const assets::AssetNames names = *assets::AssetNames::make({.source_root = root, .cooked_root = dir / "plan_cooked"});
+    engine::Cook settings;
+    settings.textures.defaults.quality = engine::CookQuality::fast;
+    settings.textures.rules = {{.match = "**/*_nor*", .format = engine::TextureFormat::bc5, .color = engine::CookColor::linear}};
+
+    const cook::CookPlan first = cook::planCook(names, settings);
+    CHECK(first.files.size() == 2 && first.stale() == 2 && first.failed.empty());
+    CHECK(first.files.size() == 2 && first.files[0].reason == "missing" && first.files[1].settings.format == cook::TextureFormat::BC5);
+    const cook::CookSummary cooked = cook::cookPlan(first, 2);
+    CHECK(cooked.cooked.size() == 2 && cooked.failed.empty());
+    CHECK(std::filesystem::exists(dir / "plan_cooked" / "t" / "b_nor.tga@linear.ktx2"));
+
+    const cook::CookPlan again = cook::planCook(names, settings);
+    CHECK(again.stale() == 0);
+    CHECK(cook::cookPlan(again).cooked.empty()); // nothing to do
+
+    std::filesystem::last_write_time(root / "t" / "a.tga", std::filesystem::last_write_time(root / "t" / "a.tga") + std::chrono::seconds(5));
+    CHECK(cook::planCook(names, settings).stale() == 0); // touched: the same bytes
+    testing::writeTga(root / "t" / "a.tga", 32, 7); // same size, other pixels
+    const cook::CookPlan edited = cook::planCook(names, settings);
+    CHECK(edited.stale() == 1 && edited.files[0].reason.find("changed") != std::string::npos);
+
+    settings.textures.defaults.quality = engine::CookQuality::normal; // a setting: both files
+    const cook::CookPlan resettled = cook::planCook(names, settings);
+    CHECK(resettled.stale() == 2 && resettled.files[1].reason.find("cooked as format=BC5 quality=fast") != std::string::npos);
+
+    // A cooked file that isn't KTX2, and one cooked before the source metadata: both stale.
+    std::ofstream(dir / "plan_cooked" / "t" / "b_nor.tga@linear.ktx2", std::ios::trunc) << "garbage";
+    const cook::CookPlan broken = cook::planCook(names, settings);
+    CHECK(broken.files.size() == 2 && !broken.files[1].current() && broken.files[1].reason.find("ktx2") != std::string::npos);
+
+    // planAll (cookDirectory's): everything, with one setting.
+    const cook::CookPlan all = cook::planAll(names, {});
+    CHECK(all.files.size() == 2 && all.stale() == 2);
+}
+
 void testCookFiles(const std::filesystem::path& dir) {
     const std::filesystem::path root = dir / "res";
     std::filesystem::create_directories(root / "nested");
@@ -597,6 +681,10 @@ int main(int argc, char** argv) {
     std::printf("cooker_test: files\n");
     testCookFiles(dir);
     testFreshness(dir);
+    std::printf("cooker_test: the incremental cook (plan)\n");
+    testMatchName();
+    testTextureSettings();
+    testPlan(dir);
 
     std::filesystem::remove_all(dir);
     std::printf("cooker_test: %d checks, %d failed\n", g_checks, g_failures);

@@ -2,6 +2,7 @@
 
 #include <rlog.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <system_error>
@@ -92,7 +93,7 @@ ProjectArguments Project::parseArguments(int argc, char** argv, const std::files
     return out;
 }
 
-Project::Project(const ProjectOptions& options) : file_(options.file), profile_(options.profile) {
+Project::Project(const ProjectOptions& options) : file_(options.file), profile_(options.profile), log_(options.log) {
     if (!file_.empty()) {
         layers_.push_back(Document::load(file_, errors_));
         const ryml::ConstNodeRef root = layers_.front().root();
@@ -126,7 +127,9 @@ Project::Project(const ProjectOptions& options) : file_(options.file), profile_(
         layers_.push_back(Document::parse("--set " + set, yaml, errors_, /*positions=*/false));
     }
     for (const Error& error : errors_.list()) {
-        RLOG(LL_ERROR, "config: %s", error.format().c_str());
+        if (log_) {
+            RLOG(LL_ERROR, "config: %s", error.format().c_str());
+        }
     }
 }
 
@@ -154,6 +157,56 @@ void Project::forEachLayer(std::string_view name, const std::function<void(const
     }
 }
 
+std::vector<std::string> Project::profiles() const {
+    std::vector<std::string> names;
+    if (file_.empty() || layers_.empty()) {
+        return names;
+    }
+    const ryml::ConstNodeRef profiles = child(layers_.front().root(), "profiles");
+    if (!profiles.invalid() && profiles.is_map()) {
+        for (const ryml::ConstNodeRef profile : profiles.children()) {
+            names.emplace_back(profile.key().str, profile.key().len);
+        }
+    }
+    return names;
+}
+
+void Project::checkSectionNames(std::span<const std::string_view> known) const {
+    std::string list;
+    for (const std::string_view name : known) {
+        list += (list.empty() ? "" : ", ") + std::string(name);
+    }
+    Errors found;
+    const auto check = [&](const Document& document, ryml::ConstNodeRef map, bool top) {
+        if (map.invalid() || !map.is_map()) {
+            return;
+        }
+        for (const ryml::ConstNodeRef node : map.children()) {
+            const std::string_view key(node.key().str, node.key().len);
+            if ((top && key == "profiles") || std::ranges::find(known, key) != known.end()) {
+                continue;
+            }
+            const Location at = document.location(node);
+            found.add({document.file(), at.line, at.column, std::string(key), "no schema in this program defines a section `" + std::string(key) + "` (it knows: " + list + ")"});
+        }
+    };
+    if (layers_.empty()) {
+        return;
+    }
+    std::size_t first_set = 0;
+    if (!file_.empty()) {
+        first_set = 1;
+        check(layers_.front(), layers_.front().root(), true);
+        if (!profile_.empty()) {
+            check(layers_.front(), child(child(layers_.front().root(), "profiles"), profile_), false);
+        }
+    }
+    for (std::size_t i = first_set; i < layers_.size(); ++i) {
+        check(layers_[i], layers_[i].root(), false);
+    }
+    addNew(found);
+}
+
 void Project::report(std::string path, std::string message) const {
     Errors found;
     found.add({file_.string(), 0, 0, std::move(path), std::move(message)});
@@ -168,7 +221,9 @@ void Project::addNew(const Errors& found) const {
             known = known || existing.format() == text;
         }
         if (!known) {
-            RLOG(LL_ERROR, "config: %s", text.c_str());
+            if (log_) {
+                RLOG(LL_ERROR, "config: %s", text.c_str());
+            }
             errors_.add(error);
         }
     }

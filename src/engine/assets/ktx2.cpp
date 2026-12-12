@@ -1,6 +1,7 @@
 #include <engine/assets/ktx2.hpp>
 
 #include <cstring>
+#include <fstream>
 
 namespace assets::ktx2 {
 
@@ -58,13 +59,50 @@ std::expected<std::vector<std::pair<std::string, std::string>>, std::string> key
 
 } // namespace
 
-std::optional<std::string_view> View::value(std::string_view key) const {
+std::optional<std::string_view> findValue(std::span<const std::pair<std::string, std::string>> metadata, std::string_view key) {
     for (const auto& [k, v] : metadata) {
         if (k == key) {
             return v;
         }
     }
     return std::nullopt;
+}
+
+std::optional<std::string_view> View::value(std::string_view key) const {
+    return findValue(metadata, key);
+}
+
+std::expected<Metadata, std::string> readMetadata(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return std::unexpected("ktx2: can't open " + file.string());
+    }
+    std::array<u8, kLevelIndexOffset> head{};
+    in.read(reinterpret_cast<char*>(head.data()), head.size());
+    if (in.gcount() != static_cast<std::streamsize>(head.size())) {
+        return std::unexpected("ktx2: " + file.string() + " is shorter than a header");
+    }
+    if (std::memcmp(head.data(), kIdentifier.data(), kIdentifier.size()) != 0) {
+        return std::unexpected("ktx2: " + file.string() + " is not a KTX 2.0 file (bad identifier)");
+    }
+    // kvdByteOffset and kvdByteLength: the 11th and 12th u32 of the header.
+    const u32 kvd_offset = read32(head, kHeaderOffset + 4 * 11);
+    const u32 kvd_length = read32(head, kHeaderOffset + 4 * 12);
+    if (kvd_length == 0) {
+        return Metadata{};
+    }
+    std::error_code error;
+    const u64 size = std::filesystem::file_size(file, error);
+    if (error || !inBounds(kvd_offset, kvd_length, size) || kvd_offset < kLevelIndexOffset) {
+        return std::unexpected("ktx2: " + file.string() + ": the key/value data (" + text(kvd_length) + " bytes at " + text(kvd_offset) + ") is out of bounds");
+    }
+    std::vector<u8> kvd(kvd_length);
+    in.seekg(kvd_offset);
+    in.read(reinterpret_cast<char*>(kvd.data()), kvd_length);
+    if (in.gcount() != static_cast<std::streamsize>(kvd_length)) {
+        return std::unexpected("ktx2: can't read " + file.string());
+    }
+    return keyValues(kvd);
 }
 
 std::expected<View, std::string> parse(std::span<const u8> bytes) {

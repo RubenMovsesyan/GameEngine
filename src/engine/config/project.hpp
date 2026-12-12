@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,7 @@ struct ProjectOptions {
         std::filesystem::path file;    // empty: no file, every section is its defaults
         std::string profile;           // a key under profiles:, overlaid on the file; empty: none
         std::vector<std::string> sets; // "assets.hot_reload=true": applied last, in order
+        bool log = true;               // log each error as it's found; false: the caller prints errors()
 };
 
 // What a command line says about the project, and what it leaves for the program.
@@ -79,6 +81,15 @@ class Project {
             return out;
         }
 
+        // The profiles the file defines (keys under profiles:), in file order.
+        std::vector<std::string> profiles() const;
+
+        // Reports, into errors(), each top-level key of the file, the chosen profile and the
+        // --set layers that isn't in `known` (or `profiles`): a section this program can't read.
+        // A game reads only its own sections, so only a program that knows them all calls this --
+        // the packager's check, with config::sections().
+        void checkSectionNames(std::span<const std::string_view> known) const;
+
     private:
         // Calls visit for each layer that has the section, base file first.
         void forEachLayer(std::string_view name, const std::function<void(const Document&, ryml::ConstNodeRef)>& visit) const;
@@ -87,6 +98,7 @@ class Project {
 
         std::filesystem::path file_;
         std::string profile_;
+        bool log_ = true;
         std::vector<Document> layers_; // the file (if any), then one per --set
         mutable Errors errors_;
 };

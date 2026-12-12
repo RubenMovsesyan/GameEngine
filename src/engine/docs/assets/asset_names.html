@@ -58,6 +58,7 @@
   <a href="../assets/gltf.html">glTF loader</a>
   <a href="../assets/image.html">image loader</a>
   <a href="../assets/ktx2.html">KTX2 format</a>
+  <a href="../assets/pack.html">Pack files</a>
 
   <h4>app</h4>
   <a href="../app/application.html">Application</a>
@@ -189,7 +190,8 @@ built.</p>
 as BC5) are the cooker's business, not the engine's: it loads any valid file in the right colour space.</p>
 <p>Measured with <code>texture_load</code> (42 textures, 1k&ndash;4k, page cache warm): 333&nbsp;ms and
 2.5&nbsp;s of CPU from source, 85&nbsp;ms and 0.6&nbsp;s cooked; 1141&nbsp;MB of GPU memory against 285&nbsp;MB.
-Packs, a third mode, come later.</p>
+The third mode, <code>packed</code>, reads names from <a href="pack.html">pack files</a> only, with no
+fallback: a packaged game.</p>
 
 <footer>Source: <code>src/engine/assets/asset_names.hpp</code>, <code>src/engine/assets/asset_names.cpp</code>, <code>src/engine/assets/cooked.hpp</code>, <code>src/engine/assets/loaders/image.cpp</code>, <code>src/engine/config/schema/engine.idl</code></footer>
 </main>

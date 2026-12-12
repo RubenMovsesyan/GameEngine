@@ -43,6 +43,7 @@
   <tr><td><code>encoder.hpp</code></td><td>the Encoder table (one row per library) and <code>fetchBlock()</code></td></tr>
   <tr><td><code>bc7enc_rdo_encoder.hpp</code></td><td>bc7enc (BC7) and rgbcx (BC4, BC5)</td></tr>
   <tr><td><code>ktx2_writer.hpp</code></td><td><code>Ktx2Texture</code> &rarr; <code>.ktx2</code> bytes or file</td></tr>
+  <tr><td><code>pack_writer.hpp</code></td><td><code>writePack(output, inputs)</code>: files &rarr; one <a href="../../../engine/docs/assets/pack.html">pack file</a>, sorted, streamed in pieces, through a temporary and a rename</td></tr>
   <tr><td><code>decode.hpp</code></td><td>a cooked level back to RGBA8 on the CPU (bc7decomp, rgbcx), and <code>psnr()</code></td></tr>
 </table>
 <p>Namespace <code>cook::</code>. Uses the engine (the image decoder, <code>assets::ktx2</code>,

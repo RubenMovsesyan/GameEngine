@@ -32,8 +32,8 @@
 // Cook the textures first, as sandbox.yaml's cook: rules say:
 //   ./run packager cook --project templates/sandboxes/sandbox.yaml
 //
-// Each texture is loaded in the colour space those rules cook it in: _nor and _arm maps as data
-// (linear), everything else as colour (sRGB).
+// Each texture is loaded in the colour space those rules cook it in: _diff maps as colour
+// (sRGB), the rest (_nor, _arm, _rough, _metal) as data (linear).
 
 namespace {
 
@@ -90,7 +90,7 @@ struct TextureLoad {
                     const auto name = config.names.name(entry.path());
                     if (name) {
                         const std::string file = entry.path().filename().string();
-                        const bool colour = file.find("_nor") == std::string::npos && file.find("_arm") == std::string::npos;
+                        const bool colour = file.find("_diff") != std::string::npos;
                         names.push_back({*name, colour ? "srgb" : "linear"});
                     }
                 }

@@ -8,12 +8,13 @@ engine starts leaning on something only its own repo has, this breaks first.
 ```
 build.cpp         the game's build (buildcpp): the engine, the game (gameengine::Game,
                   recipes/game.hpp), its tools (gameengine::tools(), recipes/tools.hpp: the
-                  packager, ./build cook, ./build check-config). Declares what the game's code
-                  uses: nodes, externals
+                  packager, ./build cook, ./build check-config, ./build package). Declares what
+                  the game's code uses: nodes, externals
 engine.hpp        where the engine is: the #includes of its recipes and kEngineRoot. The one
                   file to change when the engine moves (../.. here; external/GameEngine in a game)
 project.yaml      every setting, by section (src/engine/docs/config/project.html); baked in.
-                  cook: says how ./build cook cooks each texture
+                  cook: says how ./build cook cooks each texture; package: what ./build package
+                  lays out in dist/<profile>/ (ignored); the release profile reads its packs
 assets/           the source assets (assets.source): load("textures/checker.png") reads
                   assets/textures/checker.png. Cooked files go to .cooked/ (ignored)
 schema/game.idl   the game's own sections (optional): game: here, read into game::Game; its
@@ -21,7 +22,7 @@ schema/game.idl   the game's own sections (optional): game: here, read into game
 src/main.cpp      the game: the screen fades through game.colors and loads game.logo by name
                   (exit 1 if it fails); --frames N, --check-config
 run               build, then run: ./run [--profile <name>] [--set key.path=value] [args]
-.gitignore        a game repo's ignores (.build/, build, compile_commands.json, .cooked/)
+.gitignore        a game repo's ignores (.build/, build, compile_commands.json, .cooked/, dist/)
 ```
 
 - **Starting a game from it:** copy the directory into a new repo, add the engine as a
@@ -44,5 +45,9 @@ run               build, then run: ./run [--profile <name>] [--set key.path=valu
   `cook:` says; `--profile cooked` sets `assets.mode: cooked`. `./check` cooks twice into a
   temporary directory (the second must cook nothing); `./check gpu` runs the game cooked under
   validation.
-- Later roadmap steps add to it (packaging): keep it a
-  game, not a test.
+- **Packaging:** `./build package` (profile release) cooks with release's rules into
+  `.cooked/release`, then writes `dist/release/`: `packs/base.pack`, `game`, and `project.yaml`
+  merged for release with `assets.mode: packed`. `dist/release/game` runs from anywhere, from
+  the packs alone; `./run --profile release` reads the same packs in place. `./check` packages it;
+  `./check gpu` runs both under validation.
+- Keep it a game, not a test.

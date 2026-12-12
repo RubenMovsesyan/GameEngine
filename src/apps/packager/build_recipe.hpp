@@ -44,6 +44,7 @@ struct Packager {
 
             const std::vector<std::string> sources = {
                 "src/apps/packager/packager_main.cpp",
+                "src/apps/packager/package.cpp",
             };
             std::filesystem::create_directories(options.bin_dir);
             const std::filesystem::path binary_path = options.bin_dir / "packager";

@@ -5,10 +5,12 @@
 #                        (tools/idl), build, asset_test, config_test and cooker_test, and all three
 #                        again under ASan + UBSan and under ThreadSanitizer; then the game template
 #                        built in place, its project file checked and its textures cooked by its
-#                        packager, twice: the second cooks nothing (no window;
+#                        packager, twice: the second cooks nothing; then packaged into
+#                        templates/game/dist/release (no window;
 #                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
 #                        allocator)
-#   ./check gpu          + render_test (image vs. golden), the game template (60 frames), asset_stress and the apps (each opens,
+#   ./check gpu          + render_test (image vs. golden), the game template (60 frames; cooked; packaged,
+#                        from its packs only), asset_stress and the apps (each opens,
 #                        cooks one image through the window and quits: cooker), normal and ASan, and
 #                        under the Vulkan validation layer (fails on any validation or
 #                        synchronization message): texture_test's .ktx2 uploads three ways, and
@@ -103,7 +105,8 @@ deps() {
 # the engine at ../.. the way a game builds against external/GameEngine, into its own .build/
 # (the first time compiles the engine again there). Then its project file, read with every
 # section it knows, by the game and by its packager (./build check-config); and the packager's
-# incremental cook, twice into a temporary directory: the second run must cook nothing. No window.
+# incremental cook, twice into a temporary directory: the second run must cook nothing; and its
+# release package laid out in templates/game/dist/release. No window.
 GAME=templates/game/.build/bin/game
 PACKAGER=templates/game/.build/bin/tools/packager
 game_template() {
@@ -118,6 +121,11 @@ game_template() {
 		exit 1
 	fi
 	rm -rf "$cooked_dir"
+	# The release package (./build package): packs, the game, the merged project file. Its
+	# --check-config runs from another directory, so it must find project.yaml next to itself.
+	run sh -c 'cd templates/game && rm -rf dist/release && ./build package'
+	run sh -c 'cd / && "$0" --check-config' "$PWD/templates/game/dist/release/game"
+	run test -s templates/game/dist/release/packs/base.pack
 }
 
 quick() {
@@ -167,6 +175,12 @@ gpu() {
 		exit 1
 	fi
 	rm -rf "$cooked_dir"
+	# The packaged game (game_template made it): packs only, no sources, no fallback -- it exits
+	# 1 if game.logo isn't in them. Run from elsewhere, as a player would; then in place, through
+	# the project's release profile.
+	step "game template, packaged: dist/release/game, then --profile release (validation layer)"
+	validated_run env GAMEENGINE_VSYNC=0 sh -c 'cd / && "$0" --frames 30' "$PWD/templates/game/dist/release/game"
+	validated_run env GAMEENGINE_VSYNC=0 "$GAME" --profile release --frames 30
 	step "asset_stress: 200 models, 256px"
 	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2
 	step "asset_stress: 200 models, 256px, Threading::OwnThread"

@@ -47,6 +47,7 @@ struct Cook {
             const std::vector<std::string> sources = {
                 "src/libs/cook/cook.cpp",
                 "src/libs/cook/plan.cpp",
+                "src/libs/cook/pack_writer.cpp",
                 "src/libs/cook/encoder.cpp",
                 "src/libs/cook/bc7enc_rdo_encoder.cpp",
                 "src/libs/cook/ktx2_writer.cpp",

@@ -18,6 +18,11 @@ cook:                       # how ./build cook cooks assets/ (engine.idl: engine
     rules:                  # every rule that matches a texture's name applies, later over earlier
       - { match: "**/*_nor*", format: bc5, color: linear }
 
+package:                    # ./build package [profile] (default: release) lays the game out here
+  output: dist/{profile}
+  packs:                    # each asset into the first pack whose include matches
+    - { name: base, include: ["**"] }
+
 game:
   logo: textures/checker.png  # an asset name: relative to assets.source
   colors:
@@ -31,3 +36,10 @@ profiles:
     game: { fade_seconds: 0.25 }
   cooked:                   # ./run --profile cooked: textures from .cooked/, where they're fresh
     assets: { mode: cooked }  # (cook first: ./build cook)
+  release:                  # what ./build package builds; ./run --profile release reads its packs
+    assets:
+      mode: packed
+      packs: dist/release/packs
+      hot_reload: false
+      cooked: { dir: .cooked/release }   # its own: high quality shouldn't fight ./build cook's
+    cook: { textures: { defaults: { quality: high } } }

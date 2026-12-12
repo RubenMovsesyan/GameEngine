@@ -662,6 +662,24 @@ parse.
 
    The consumer check then packages the template and runs `dist/release/`.
 
+   *Done 2026-12-12* (src/engine/docs/assets/pack.html, the packager's docs#package):
+   - The pack format and `assets::pack::{Pack, PackSet}` in the engine: an index at the end,
+     entries 16-aligned, read with pread from any thread; `cook::writePack` streams files in.
+   - `assets.mode: packed` and `assets.packs`: every read goes through `DecodeContext`'s
+     `PackedFiles` -- files by asset name, source images by their cooked file's name, a glTF's
+     external buffers through a cgltf file reader. No fallback, no hot reload.
+   - `package:` in engine.idl (`output`, `packs` with include/exclude globs) and
+     `packager package`: cook with the profile's rules, pack, write the merged project file
+     (every registered section's `write`, assets set to packed), copy `--game`.
+     `./build package [profile]` (default release).
+   - The template: a `release` profile (packed, its own cooked dir, high quality) and
+     `dist/` ignored. `./check` packages it and runs the packaged `--check-config` from `/`;
+     `./check gpu` runs `dist/release/game` and `--profile release` under validation. The
+     sandbox project's packs load model_test's glTF models with nothing else on disk.
+   - Not done: THIRD_PARTY_LICENSES.txt in the package (licensing.md item 2: the file doesn't
+     exist yet); building the game in a release configuration before packaging; Zstd and mip
+     streaming (cooked-textures.md section 8).
+
 ## Open questions
 
 - None blocking step 0. Raise new ones here.

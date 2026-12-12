@@ -217,6 +217,10 @@ Result<PixelData> decodeImageFile(DecodeContext& context, const CookedLookup* co
     } else if (!context.label().empty() && context.label() != "srgb") {
         return std::unexpected("unknown image label \"" + context.label() + "\" (srgb, linear)");
     }
+    if (const PackedFiles* packed = context.packed()) {
+        // A packaged game: the image's cooked file, from the packs, or nothing.
+        return packed->readCooked(context.file(), space == ColorSpace::Srgb ? "srgb" : "linear").and_then([](std::vector<u8>&& bytes) { return decodeKtx2(std::move(bytes)); }).transform(prepared);
+    }
     if (cooked != nullptr) {
         if (auto pixels = lookUpCooked(context, *cooked, space)) {
             return prepared(std::move(*pixels));

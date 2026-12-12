@@ -18,14 +18,17 @@ assets:
   hot_reload: true          # model_test: save a .glb again and it updates live
 
 # How the packager cooks test_assets/ (./run packager cook --project templates/sandboxes/sandbox.yaml):
-# the Poly Haven sets name their maps _diff (colour), _nor_gl (normals), _arm (occlusion,
-# roughness, metalness: data).
+# the Poly Haven sets name their maps _diff (colour), _nor_gl (normals), and _arm, _rough, _metal
+# (occlusion, roughness, metalness: data). A map cooked in the wrong colour space is missing in
+# packed mode, where nothing falls back to the source.
 cook:
   textures:
     defaults: { format: bc7, quality: normal, color: srgb }
     rules:
       - { match: "**/*_nor*", format: bc5, color: linear }
       - { match: "**/*_arm*", color: linear }
+      - { match: "**/*_rough*", color: linear }
+      - { match: "**/*_metal*", color: linear }
 
 profiles:
   low_memory:

@@ -24,7 +24,17 @@ std::expected<LibraryConfig, std::string> libraryConfig(const engine::Assets& se
     }
     LibraryConfig out;
     out.names = std::move(*names);
-    out.mode = section.mode == engine::AssetMode::cooked ? AssetMode::Cooked : AssetMode::Source;
+    out.mode = section.mode == engine::AssetMode::cooked ? AssetMode::Cooked : section.mode == engine::AssetMode::packed ? AssetMode::Packed : AssetMode::Source;
+    if (out.mode == AssetMode::Packed) {
+        std::error_code error;
+        const std::filesystem::path dir = std::filesystem::absolute(root / section.packs, error).lexically_normal();
+        auto packs = pack::PackSet::openDirectory(dir);
+        if (packs) {
+            out.packs = std::make_shared<const pack::PackSet>(std::move(*packs));
+        } else {
+            out.packs_error = packs.error();
+        }
+    }
     out.threading = section.threading == engine::AssetThreading::own_thread ? Threading::OwnThread : Threading::FrameThread;
     out.worker_threads = section.worker_threads;
     out.upload_ms = section.upload_ms;
@@ -39,15 +49,24 @@ std::expected<LibraryConfig, std::string> libraryConfig(const engine::Assets& se
 }
 
 LibraryConfig libraryConfig(const config::Project& project) {
+    const auto checked = [&](LibraryConfig config) {
+        if (!config.packs_error.empty()) {
+            project.report("assets.packs", config.packs_error);
+        }
+        for (const std::string& name : config.packs ? config.packs->duplicates() : std::vector<std::string>{}) {
+            project.report("assets.packs", "`" + name + "` is in two packs; the first (by file name) is read");
+        }
+        return config;
+    };
     const engine::Assets section = project.section<engine::Assets>("assets");
     auto config = libraryConfig(section, project.root());
     if (config) {
-        return std::move(*config);
+        return checked(std::move(*config));
     }
     project.report("assets.cooked.name", config.error());
     engine::Assets fallback = section;
     fallback.cooked.name = engine::CookedFiles{}.name;
-    return *libraryConfig(fallback, project.root());
+    return checked(*libraryConfig(fallback, project.root()));
 }
 
 namespace {
@@ -95,13 +114,42 @@ std::filesystem::file_time_type fileTime(const std::filesystem::path& path) {
 
 // --- DecodeContext ---------------------------------------------------------------------------
 
+Result<std::vector<u8>> PackedFiles::read(const std::filesystem::path& file) const {
+    if (!packs) {
+        return std::unexpected("no packs: " + packs_error);
+    }
+    const auto name = names.name(file);
+    if (!name) {
+        return std::unexpected(file.string() + " is outside assets.source; packed mode reads only asset names");
+    }
+    return packs->read(name->generic_string());
+}
+
+Result<std::vector<u8>> PackedFiles::readCooked(const std::filesystem::path& file, std::string_view variant) const {
+    if (!packs) {
+        return std::unexpected("no packs: " + packs_error);
+    }
+    const auto name = names.name(file);
+    const auto cooked = name ? names.cooked(*name, variant) : std::nullopt;
+    if (!cooked) {
+        return std::unexpected(file.string() + " is outside assets.source; packed mode reads only asset names");
+    }
+    return packs->read(cooked->lexically_relative(names.layout().cooked_root).generic_string());
+}
+
 void DecodeContext::watch(const std::filesystem::path& path) {
+    if (m_packed) {
+        return; // nothing on disk to watch
+    }
     // Stamped before the read: a write that lands during it still counts as a change.
     const auto time = detail::fileTime(path);
     m_files.push_back(detail::FileStamp{path, time, time});
 }
 
 Result<std::vector<u8>> DecodeContext::readFile(const std::filesystem::path& path) {
+    if (m_packed) {
+        return m_packed->read(path);
+    }
     watch(path);
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {
@@ -167,7 +215,8 @@ void Scope::wait() {
 // --- Construction, lookup --------------------------------------------------------------------
 
 AssetLibrary::AssetLibrary(LibraryConfig config)
-    : m_config(config), m_names(config.names), m_mode(config.mode), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
+    : m_config(config), m_names(config.names), m_mode(config.mode),
+      m_packed(config.mode == AssetMode::Packed ? std::make_shared<const PackedFiles>(PackedFiles{config.names, config.packs, config.packs_error}) : nullptr), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
       m_pool(std::make_unique<JobPool>(pickWorkerCount(config.worker_threads))) {
     if (m_config.threading == Threading::OwnThread) {
         m_thread = std::thread([this] { threadLoop(); });
@@ -433,8 +482,8 @@ void AssetLibrary::startJob(u32 index, std::shared_ptr<const DecodeFn> decode) {
         slot.state = AssetState::Loading;
     }
 
-    auto run = [inbox = m_inbox, decode = std::move(decode), path = slot.path, ref = detail::SlotRef{index, slot.generation}, epoch = slot.epoch] {
-        DecodeContext context(path);
+    auto run = [inbox = m_inbox, decode = std::move(decode), path = slot.path, ref = detail::SlotRef{index, slot.generation}, epoch = slot.epoch, packed = m_packed] {
+        DecodeContext context(path, packed);
         Completion completion{.slot = ref, .epoch = epoch, .result = std::unexpected(std::string{}), .files = {}};
         try {
             completion.result = (*decode)(context);

@@ -268,7 +268,8 @@ def source(spec: parse.Spec, stem: str, source_name: str) -> str:
             for f in decl.fields:
                 type_name = "::" + f.type.ref.qualified
                 w.emit(f"    config::registerSection({{{cpp_string(f.name)}, &config::structInfo<{type_name}>(), "
-                       f"[](const config::Project& project) {{ (void)project.section<{type_name}>({cpp_string(f.name)}); }}}});")
+                       f"[](const config::Project& project) {{ (void)project.section<{type_name}>({cpp_string(f.name)}); }}, "
+                       f"[](const config::Project& project, ryml::NodeRef node) {{ config::write(node, project.section<{type_name}>({cpp_string(f.name)})); }}}});")
         w.emit("    return true;")
         w.emit("}();")
         w.emit()

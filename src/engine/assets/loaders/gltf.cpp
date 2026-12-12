@@ -7,7 +7,9 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string_view>
 #include <unordered_map>
@@ -218,8 +220,36 @@ void walkNode(const cgltf_node& node, const Eigen::Matrix4f& parent_transform, u
     }
 }
 
+// cgltf's file reader in packed mode: an external buffer is a pack entry, read by the
+// context (cgltf passes the path it joined from the glTF's directory and the URI).
+cgltf_result readPacked(const cgltf_memory_options*, const cgltf_file_options* file_options, const char* path, cgltf_size* size, void** data) {
+    const PackedFiles& packed = *static_cast<const PackedFiles*>(file_options->user_data);
+    const auto bytes = packed.read(std::filesystem::path(path).lexically_normal());
+    if (!bytes) {
+        RLOG(LL_ERROR, "gltf: %s", bytes.error().c_str());
+        return cgltf_result_file_not_found;
+    }
+    void* copy = std::malloc(std::max<usize>(bytes->size(), 1));
+    if (copy == nullptr) {
+        return cgltf_result_out_of_memory;
+    }
+    std::memcpy(copy, bytes->data(), bytes->size());
+    *size = bytes->size();
+    *data = copy;
+    return cgltf_result_success;
+}
+
+void releasePacked(const cgltf_memory_options*, const cgltf_file_options*, void* data, cgltf_size) {
+    std::free(data);
+}
+
 Result<CgltfPtr> parse(DecodeContext& context, const std::vector<u8>& bytes) {
     cgltf_options options{};
+    if (const PackedFiles* packed = context.packed()) {
+        options.file.read = readPacked;
+        options.file.release = releasePacked;
+        options.file.user_data = const_cast<PackedFiles*>(packed); // read-only: cgltf's slot isn't const
+    }
     cgltf_data* raw = nullptr;
     if (cgltf_parse(&options, bytes.data(), bytes.size(), &raw) != cgltf_result_success) {
         return std::unexpected("not a valid glTF file");

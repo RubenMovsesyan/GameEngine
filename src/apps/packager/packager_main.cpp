@@ -6,6 +6,9 @@
 //       every profile -- or only --profile's -- and lists what `cook` would cook
 //   packager cook --project <file> [--profile <name>] [--set key=value]... [--threads <n>]
 //       cooks every source texture whose cooked file is missing or out of date
+//   packager package --project <file> [--profile <name>] [--set key=value]... [--game <binary>]
+//                    [--output <dir>] [--threads <n>]
+//       cooks, then lays out package.output: the packs, the game, the merged project file
 //
 // Exit codes: 0 all good; 1 a file failed to cook, or the project has errors (check);
 // 2 a bad command line, or a project too broken to cook from.
@@ -13,9 +16,10 @@
 #define RLOG_IMPLEMENTATION
 #include <rlog.h>
 
+#include <apps/packager/package.hpp>
 #include <libs/cook/plan.hpp>
 
-#include <engine/assets/asset_library.hpp>
+#include <engine/assets/asset_names.hpp>
 #include <engine/config/project.hpp>
 #include <engine/config/sections.hpp>
 #include <idl/engine.hpp>
@@ -42,7 +46,8 @@ int usage(const char* message = nullptr) {
     }
     std::fprintf(stderr,
                  "usage: packager check --project <file> [--profile <name>] [--set key=value]...\n"
-                 "       packager cook  --project <file> [--profile <name>] [--set key=value]... [--threads <n>]\n");
+                 "       packager cook  --project <file> [--profile <name>] [--set key=value]... [--threads <n>]\n"
+                 "       packager package --project <file> [--profile <name>] [--set key=value]... [--game <binary>] [--output <dir>] [--threads <n>]\n");
     return 2;
 }
 
@@ -73,7 +78,7 @@ void readEverySection(const config::Project& project) {
         names.push_back(section.name);
     }
     project.checkSectionNames(names);
-    (void)assets::libraryConfig(project); // beyond the types: assets.cooked.name's pattern
+    (void)packager::assetNames(project); // beyond the types: assets.cooked.name's pattern
 }
 
 void printPlan(const cook::CookPlan& plan) {
@@ -137,18 +142,18 @@ int check(const config::ProjectOptions& options) {
     }
 
     const config::Project project(options);
-    const assets::LibraryConfig library = assets::libraryConfig(project);
+    const assets::AssetNames names = packager::assetNames(project);
     if (!project.errors().empty()) {
         return 1; // already printed above
     }
-    const cook::CookPlan plan = cook::planCook(library.names, project.section<engine::Cook>("cook"));
+    const cook::CookPlan plan = cook::planCook(names, project.section<engine::Cook>("cook"));
     printPlan(plan);
     return failed || !plan.failed.empty() ? 1 : 0;
 }
 
 int cookCommand(const config::ProjectOptions& options, std::optional<unsigned> threads) {
     const config::Project project(options);
-    const assets::LibraryConfig library = assets::libraryConfig(project);
+    const assets::AssetNames names = packager::assetNames(project);
     const engine::Cook settings = project.section<engine::Cook>("cook");
     if (!project.errors().empty()) {
         std::fprintf(stderr, "packager: %s has errors:\n", shown(options.file).c_str());
@@ -157,7 +162,7 @@ int cookCommand(const config::ProjectOptions& options, std::optional<unsigned> t
         return 2;
     }
     const auto start = std::chrono::steady_clock::now();
-    const cook::CookPlan plan = cook::planCook(library.names, settings);
+    const cook::CookPlan plan = cook::planCook(names, settings);
     printPlan(plan);
 
     const bool tty = isatty(fileno(stdout)) != 0;
@@ -178,7 +183,7 @@ int cookCommand(const config::ProjectOptions& options, std::optional<unsigned> t
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("packager: cooked %zu, %zu current, %zu failed, in %.2f s (%.1f MB of sources -> %.1f MB) into %s\n", summary.cooked.size(), plan.files.size() - plan.stale(),
-                summary.failed.size(), seconds, static_cast<double>(source_bytes) / 1e6, static_cast<double>(output_bytes) / 1e6, shown(library.names.layout().cooked_root).c_str());
+                summary.failed.size(), seconds, static_cast<double>(source_bytes) / 1e6, static_cast<double>(output_bytes) / 1e6, shown(names.layout().cooked_root).c_str());
     for (const auto& [name, why] : summary.failed) {
         if (std::ranges::find(plan.failed, std::pair{name, why}) == plan.failed.end()) { // the plan's are listed above
             std::fprintf(stderr, "  failed: %s: %s\n", name.string().c_str(), why.c_str());
@@ -204,9 +209,12 @@ int main(int argc, char** argv) {
     }
     const std::string_view command = rest[1];
     std::optional<unsigned> threads;
+    packager::PackageOptions package;
     for (std::size_t i = 2; i + 1 < rest.size(); ++i) {
         const std::string_view arg = rest[i];
-        if (arg == "--threads" && command == "cook" && i + 2 < rest.size()) {
+        if ((arg == "--game" || arg == "--output") && command == "package" && i + 2 < rest.size()) {
+            (arg == "--game" ? package.game : package.output) = rest[++i];
+        } else if (arg == "--threads" && command != "check" && i + 2 < rest.size()) {
             const std::string_view value = rest[++i];
             unsigned parsed = 0;
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -218,11 +226,18 @@ int main(int argc, char** argv) {
             return usage(("unknown argument " + std::string(arg)).c_str());
         }
     }
-    if (command != "check" && command != "cook") {
+    if (command != "check" && command != "cook" && command != "package") {
         return usage(("unknown command " + std::string(command)).c_str());
     }
     if (options.file.empty()) {
         return usage("no project: --project <file>");
+    }
+    if (command == "package") {
+        // Cook first, as `cook` does; a file that fails to cook stops the package.
+        if (const int cooked = cookCommand(options, threads); cooked != 0) {
+            return cooked;
+        }
+        return packager::package(options, package);
     }
     return command == "check" ? check(options) : cookCommand(options, threads);
 }

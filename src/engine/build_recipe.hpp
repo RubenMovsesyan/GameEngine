@@ -182,6 +182,7 @@ struct GameEngine {
                 "src/engine/assets/asset_names.cpp",
                 "src/engine/assets/ktx2.cpp",
                 "src/engine/assets/cooked.cpp",
+                "src/engine/assets/pack.cpp",
                 "src/engine/assets/job_pool.cpp",
                 "src/engine/assets/loaders/defaults.cpp",
                 "src/engine/assets/loaders/gltf.cpp",

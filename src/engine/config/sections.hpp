@@ -21,6 +21,9 @@ struct SectionInfo {
         // Reads the section from the project (defaults, the file, the profile, --set), so any
         // error lands in project.errors().
         void (*read)(const Project& project) = nullptr;
+        // Writes the section as the project reads it (every layer merged, every key) into
+        // node, which becomes a map: what the packager writes into a packaged game.
+        void (*write)(const Project& project, ryml::NodeRef node) = nullptr;
 };
 
 // Called by generated code, before main(). A name registered twice keeps the first; the

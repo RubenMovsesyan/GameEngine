@@ -51,7 +51,7 @@
 
 <div class="box">
   <div class="name">apps/packager &mdash; src/apps/packager/</div>
-  <div class="desc">The headless tool a game runs on its project file: <code>cook</code> (only what's missing or out of date, as the <code>cook:</code> section says) and <code>check</code> (every section of every profile, the game's too). A game's build makes its own copy with the game's schemas linked in (<code>gameengine::tools()</code>: <code>./build cook</code>, <code>./build check-config</code>). Depends on the engine and libs/cook. <a href="../src/apps/packager/docs/index.html">Packager docs</a>.</div>
+  <div class="desc">The headless tool a game runs on its project file: <code>cook</code> (only what's missing or out of date, as the <code>cook:</code> section says) <code>check</code> (every section of every profile, the game's too) and <code>package</code> (pack files, the game, its merged project file). A game's build makes its own copy with the game's schemas linked in (<code>gameengine::tools()</code>: <code>./build cook</code>, <code>./build check-config</code>, <code>./build package</code>). Depends on the engine and libs/cook. <a href="../src/apps/packager/docs/index.html">Packager docs</a>.</div>
 </div>
 
 <p>
@@ -61,7 +61,7 @@
 
 <div class="box">
   <div class="name">libs/cook &mdash; src/libs/cook/</div>
-  <div class="desc">Cooking with no window: the encoders, the KTX2 writer, <code>cookDirectory</code>. Used by the cooker and the packager; holds the incremental cook (<code>plan.hpp</code>). Depends on the engine. <a href="../src/libs/cook/docs/index.html">cook docs</a>.</div>
+  <div class="desc">Cooking with no window: the encoders, the KTX2 writer, <code>cookDirectory</code>. Used by the cooker and the packager; holds the incremental cook (<code>plan.hpp</code>) and the pack writer. Depends on the engine. <a href="../src/libs/cook/docs/index.html">cook docs</a>.</div>
 </div>
 
 <div class="box">

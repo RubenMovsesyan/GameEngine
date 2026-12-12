@@ -399,7 +399,7 @@ void engineSections() {
     const assets::LibraryConfig set = assets::libraryConfig(project);
     CHECK(project.errors().empty());
     CHECK(set.threading == assets::Threading::OwnThread && set.memory_budget == usize{64} << 20 && set.upload_ms == 1.5f);
-    CHECK(config::structInfo<engine::Assets>().fields.size() == 13);
+    CHECK(config::structInfo<engine::Assets>().fields.size() == 14);
     CHECK(fromSection.mode == defaults.mode);
 
     // An unusable cooked-name pattern: reported against the project, and the default naming used.
@@ -416,8 +416,8 @@ void sections(const fs::path& dir) {
     for (const config::SectionInfo& section : config::sections()) {
         names.push_back(section.name);
     }
-    CHECK((names == std::vector<std::string_view>{"assets", "cook"}));
-    CHECK(config::sections().size() == 2 && config::sections()[1].type == &config::structInfo<engine::Cook>());
+    CHECK((names == std::vector<std::string_view>{"assets", "cook", "package"}));
+    CHECK(config::sections().size() == 3 && config::sections()[1].type == &config::structInfo<engine::Cook>());
     CHECK(config::duplicateSections().empty());
 
     const fs::path file = writeFile(dir / "sections.yaml", R"(assets: {}
@@ -439,8 +439,19 @@ profiles:
     CHECK(first.errors().list().size() == 3);
 
     // A second schema declaring a known name: kept out, and listed.
-    config::registerSection({"assets", &config::structInfo<engine::Cook>(), nullptr});
-    CHECK(config::sections().size() == 2 && config::duplicateSections().size() == 1);
+    // write(): the merged section, every key, read back the same.
+    {
+        const config::Project second(config::ProjectOptions{.file = file, .profile = "second"}); // hot_reload: true
+        ryml::Tree tree;
+        config::sections()[0].write(second, tree.rootref());
+        config::Errors errors;
+        const config::Document written = config::Document::parse("written", ryml::emitrs_yaml<std::string>(tree), errors);
+        engine::Assets back;
+        config::load(written, back, errors);
+        CHECK(errors.empty() && back == second.section<engine::Assets>("assets") && back.hot_reload);
+    }
+    config::registerSection({"assets", &config::structInfo<engine::Cook>(), nullptr, nullptr});
+    CHECK(config::sections().size() == 3 && config::duplicateSections().size() == 1);
     std::printf("ok    sections: the registry, profiles, unknown sections\n");
 }
 } // namespace

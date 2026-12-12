@@ -10,7 +10,10 @@ module engine {
     /// The cooked file (assets.cooked) when there is one, the GPU can sample its format and it
     /// is fresh -- its source unchanged since the cook, or no source at all (a shipped game);
     /// otherwise the source. Textures only, so far.
-    cooked
+    cooked,
+    /// The pack files in assets.packs, only: every name is an entry there (a texture's as its
+    /// cooked file). No sources, no fallback: a name the packs lack fails. A packaged game.
+    packed
   };
 
   /// Where the AssetLibrary's bookkeeping runs (decodes collected, evictions chosen, files
@@ -44,8 +47,12 @@ module engine {
     @default("assets") string source;
     /// Cooked files: where they go and what they are called.
     CookedFiles cooked;
-    /// Which file a name loads: its source, or its cooked file. Fixed once the library is built.
+    /// Which file a name loads: its source, its cooked file, or a pack's entry. Fixed once the
+    /// library is built.
     @default(source) AssetMode mode;
+    /// The directory of pack files (*.pack) read in packed mode, from the project file's directory.
+    /// The packager writes them to <package.output>/packs.
+    @default("packs") string packs;
     /// Fixed once the library is built, as is worker_threads.
     @default(frame_thread) AssetThreading threading;
     /// Decode workers; 0 picks from the core count.
@@ -135,9 +142,29 @@ module engine {
     @default(0) @range(min=0, max=256) unsigned long threads;
   };
 
+  // --- package: what `packager package` lays out ---------------------------------------------
+
+  /// One pack file, <name>.pack: the assets whose name matches an include and no exclude, and
+  /// that no earlier pack took.
+  struct Pack {
+    string name;
+    /// Globs over asset names, as in cook rules ("**" is everything).
+    sequence<string> include;
+    sequence<string> exclude;
+  };
+
+  /// package: the packaged game, laid out in one directory.
+  struct Package {
+    /// The directory, from the project file's directory; {profile} is the profile's name.
+    @default("dist/{profile}") string output;
+    /// The pack files, in order; none: one pack, base, of everything.
+    sequence<Pack> packs;
+  };
+
   /// The engine's top-level sections of the project file, one per field (config::sections()).
   struct Sections {
     Assets assets;
     Cook cook;
+    Package package;
   };
 };

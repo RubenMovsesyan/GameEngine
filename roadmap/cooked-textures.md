@@ -108,6 +108,9 @@ change. What's below is the earlier thinking.
 
 - A pack step: cook anything stale, then write the cooked files into pack files with an index
   (path -> offset, size). The asset library already reads `p.pack#N` sub-assets.
+
+  *Done 2026-12-12* (project-config.md step 8), as a mode rather than sub-assets:
+  `assets.mode: packed` reads every name from the packs. Mip streaming is still to do.
 - **Mip streaming:** levels are stored smallest first so the small mips are one short read
   from the front. Load the tail first, then stream the bigger levels on demand within the
   texture budget.

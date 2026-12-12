@@ -12,6 +12,8 @@
 //   ./build cook [<profile>]           packager cook: cook what's missing or out of date
 //   ./build check-config [<profile>]   packager check: every section of every profile (or one),
 //                                      and what cook would do
+//   ./build package [<profile>]        packager package: cook, then lay out package.output
+//                                      (default profile: release) with the game in it
 //
 // Include buildcpp, the engine's recipe and game.hpp first.
 
@@ -57,17 +59,26 @@ inline ToolsExports tools(Build& build, const ToolsOptions& options) {
     // Single-quoted: target commands go through the shell. `./build cook release`: the word
     // after the target is the profile.
     const auto quoted = [](const std::filesystem::path& path) { return "'" + path.string() + "'"; };
-    const auto command = [&](const std::string& verb) {
+    const auto command = [&](const std::string& verb, const std::string& default_profile = {}) {
         Command run({quoted(packager.binary_path), verb, "--project", quoted(options.game->project)});
         const std::vector<std::string> words = build.targetArgs();
-        if (!words.empty()) {
+        const std::string profile = words.empty() ? default_profile : words.front();
+        if (!profile.empty()) {
             run.push_back(std::string("--profile"));
-            run.push_back(quoted(words.front()));
+            run.push_back(quoted(profile));
+        }
+        if (verb == "package") {
+            run.push_back(std::string("--game"));
+            run.push_back(quoted(options.game->binary_path));
         }
         return run;
     };
     build.target("cook", "cook the project's textures that are missing or out of date; [profile]").depends_on(packager.binary).run(command("cook"));
     build.target("check-config", "check every section of the project file, and list what cook would do; [profile]").depends_on(packager.binary).run(command("check"));
+    build.target("package", "cook, then lay out the packaged game in package.output; [profile], default release")
+        .depends_on(packager.binary)
+        .depends_on(options.game->binary)
+        .run(command("package", "release"));
     return {packager.binary, packager.binary_path};
 }
 

@@ -91,7 +91,8 @@ int checkConfig(int argc, char** argv) {
     const config::Project project(arguments.options);
     const assets::LibraryConfig library = assets::libraryConfig(project); // the assets: section
     const game::Game game = project.section<game::Game>("game");
-    if (!game.logo.empty() && !std::filesystem::is_regular_file(library.names.source(game.logo))) {
+    // Packed (a packaged game): no sources to look for; the packs were checked opening.
+    if (library.mode != assets::AssetMode::Packed && !game.logo.empty() && !std::filesystem::is_regular_file(library.names.source(game.logo))) {
         project.report("game.logo", "no file " + library.names.source(game.logo).string());
     }
     const std::size_t errors = arguments.errors.size() + project.errors().size();

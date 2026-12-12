@@ -5,6 +5,7 @@
 #include <engine/assets/asset_path.hpp>
 #include <engine/assets/handle.hpp>
 #include <engine/assets/job_pool.hpp>
+#include <engine/assets/pack.hpp>
 #include <engine/utils/frame_hooks.hpp>
 
 #include <common.h>
@@ -60,15 +61,19 @@ inline constexpr i32 Normal = 0;
 inline constexpr i32 High = 1000;
 } // namespace priority
 
-// Where the library's bookkeeping runs: collecting finished decodes, choosing what to evict,
-// checking files for hot reload. GPU uploads and frees stay on the frame thread either way.
 // Which file a name loads (the project file's assets.mode).
 enum class AssetMode : u8 {
     Source, // the source file, always
     // The cooked file (names.cooked()) when it exists, the GPU can sample it and it is fresh;
     // otherwise the source. The loaders that know cooked files do the lookup (the image loader).
     Cooked,
+    // Pack entries only (LibraryConfig::packs): a file by its name, a source image by its cooked
+    // file's name. No disk reads, no fallback, no hot reload. A packaged game.
+    Packed,
 };
+
+// Where the library's bookkeeping runs: collecting finished decodes, choosing what to evict,
+// checking files for hot reload. GPU uploads and frees stay on the frame thread either way.
 
 enum class Threading : u8 {
     // All of it inside update(). No extra thread: for games with few assets, where a second
@@ -85,6 +90,9 @@ struct LibraryConfig {
         // default: relative to the working directory, as a plain path.
         AssetNames names;
         AssetMode mode = AssetMode::Source;
+        // AssetMode::Packed reads only these. Null there (packs_error says why): every load fails.
+        std::shared_ptr<const pack::PackSet> packs;
+        std::string packs_error;
         Threading threading = Threading::FrameThread;
         u32 worker_threads = 0; // 0 = pick from the core count
         // Per-update() upload allowance. At least one upload always runs. Unset: 0.5 ms while the
@@ -278,22 +286,38 @@ class [[nodiscard]] AssetMut {
 };
 
 // What a decoder sees. Runs on a worker: no sg_*, no AssetLibrary.
+// What AssetMode::Packed reads through: the packs, and the names that map a file to its entry.
+struct PackedFiles {
+        AssetNames names;
+        std::shared_ptr<const pack::PackSet> packs; // null: packs_error
+        std::string packs_error;
+
+        // The entry for `file`, a file under names' source root, by its name.
+        Result<std::vector<u8>> read(const std::filesystem::path& file) const;
+        // The entry for `file`'s cooked file in `variant` ("srgb", "linear"), by the cooked file's
+        // name relative to the cooked root.
+        Result<std::vector<u8>> readCooked(const std::filesystem::path& file, std::string_view variant) const;
+};
+
 class DecodeContext {
     public:
-        explicit DecodeContext(AssetPath path) : m_path(std::move(path)) {}
+        explicit DecodeContext(AssetPath path, std::shared_ptr<const PackedFiles> packed = nullptr) : m_path(std::move(path)), m_packed(std::move(packed)) {}
 
         const std::filesystem::path& file() const { return m_path.file; }
         const std::string& label() const { return m_path.label; }
 
-        // Reads a whole file and watches it for hot reload.
+        // Reads a whole file and watches it for hot reload; in packed mode, its pack entry.
         Result<std::vector<u8>> readFile(const std::filesystem::path& path);
-        // Watches a file something else (cgltf, ...) is about to read.
+        // Watches a file something else (cgltf, ...) is about to read. Nothing in packed mode.
         void watch(const std::filesystem::path& path);
+        // Non-null in AssetMode::Packed: a decoder that reads files itself must go through it.
+        const PackedFiles* packed() const { return m_packed.get(); }
 
     private:
         friend class AssetLibrary;
 
         AssetPath m_path;
+        std::shared_ptr<const PackedFiles> m_packed;
         std::vector<detail::FileStamp> m_files;
 };
 
@@ -654,6 +678,7 @@ class AssetLibrary {
         LibraryConfig m_config;
         const AssetNames m_names; // m_config.names, never written again: read without the lock
         const AssetMode m_mode;
+        const std::shared_ptr<const PackedFiles> m_packed; // AssetMode::Packed only
         std::unordered_map<std::type_index, TypeInfo> m_types;
         SlotTable m_slots;
         std::vector<u32> m_free;

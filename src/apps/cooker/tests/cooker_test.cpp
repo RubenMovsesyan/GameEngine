@@ -15,10 +15,14 @@
 #include <libs/cook/cook.hpp>
 #include <libs/cook/decode.hpp>
 #include <libs/cook/encoder.hpp>
+#include <libs/cook/pack_writer.hpp>
 #include <libs/cook/plan.hpp>
 
 #include <engine/assets/cooked.hpp>
+#include <engine/assets/asset_library.hpp>
 #include <engine/assets/ktx2.hpp>
+#include <engine/assets/loaders/gltf.hpp>
+#include <engine/assets/pack.hpp>
 #include <engine/assets/loaders/image.hpp>
 #include <libs/testing/generated_assets.hpp>
 
@@ -564,6 +568,112 @@ void testPlan(const std::filesystem::path& dir) {
     CHECK(all.files.size() == 2 && all.stale() == 2);
 }
 
+void writeBytes(const std::filesystem::path& path, const std::vector<u8>& bytes) {
+    std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// Pack files: the writer and the engine's reader agree; the reader refuses what's broken; and in
+// packed mode a DecodeContext reads files, cooked images and a glTF's external buffer from them.
+void testPacks(const std::filesystem::path& dir) {
+    namespace pack = assets::pack;
+    const std::filesystem::path root = dir / "packs";
+    std::filesystem::create_directories(root / "src" / "sub");
+    std::ofstream(root / "src" / "a.txt") << "hello";
+    std::ofstream(root / "src" / "sub" / "b.bin") << std::string(1000, 'b');
+    std::ofstream(root / "src" / "empty") << "";
+
+    const auto written = cook::writePack(root / "one.pack", {{"sub/b.bin", root / "src" / "sub" / "b.bin"}, {"a.txt", root / "src" / "a.txt"}, {"empty", root / "src" / "empty"}});
+    CHECK(written && written->entries == 3 && written->bytes == std::filesystem::file_size(root / "one.pack"));
+    const auto opened = pack::Pack::open(root / "one.pack");
+    CHECK(opened.has_value());
+    if (opened) {
+        CHECK(opened->entries().size() == 3 && opened->entries()[0].name == "a.txt" && opened->entries()[2].name == "sub/b.bin"); // sorted
+        for (const pack::Entry& entry : opened->entries()) {
+            CHECK(entry.offset % pack::kAlignment == 0);
+        }
+        const auto b = opened->read(*opened->find("sub/b.bin"));
+        CHECK(b && b->size() == 1000 && (*b)[999] == 'b');
+        CHECK(opened->find("empty") != nullptr && opened->read(*opened->find("empty"))->empty());
+        CHECK(opened->find("nope") == nullptr && opened->find("a.tx") == nullptr);
+    }
+    CHECK(!cook::writePack(root / "dup.pack", {{"x", root / "src" / "a.txt"}, {"x", root / "src" / "empty"}}).has_value());
+    CHECK(!cook::writePack(root / "unnamed.pack", {{"", root / "src" / "a.txt"}}).has_value());
+    CHECK(!cook::writePack(root / "missing.pack", {{"m", root / "src" / "none"}}).has_value() && !std::filesystem::exists(root / "missing.pack"));
+
+    // Broken packs: every truncation, and each header field wrong.
+    const std::vector<u8> good = readAll(root / "one.pack");
+    const auto opens = [&](const std::vector<u8>& bytes) {
+        writeBytes(root / "broken.pack", bytes);
+        return pack::Pack::open(root / "broken.pack").has_value();
+    };
+    CHECK(opens(good));
+    bool truncations_refused = true;
+    for (usize size = 0; size < good.size(); ++size) {
+        truncations_refused = truncations_refused && !opens(std::vector<u8>(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(size)));
+    }
+    CHECK(truncations_refused);
+    const auto corrupt = [&](usize at, u8 value) {
+        std::vector<u8> bytes = good;
+        bytes[at] = value;
+        return !opens(bytes);
+    };
+    CHECK(corrupt(0, 'X'));   // magic
+    CHECK(corrupt(8, 2));     // version
+    CHECK(corrupt(12, 9));    // entry count
+    CHECK(corrupt(16, 1));    // index offset
+    CHECK(corrupt(24, 200));  // index size
+    u64 index_offset = 0;
+    std::memcpy(&index_offset, good.data() + 16, 8);
+    CHECK(corrupt(index_offset, 3));      // the first entry's offset: misaligned
+    CHECK(corrupt(index_offset + 20, 'z')); // the first name ("a.txt" -> "z.txt"): out of order
+
+    // Two packs with one name: the first by file name is read, and it's listed.
+    std::filesystem::create_directories(root / "set");
+    std::ofstream(root / "src" / "other.txt") << "other";
+    CHECK(cook::writePack(root / "set" / "1.pack", {{"a.txt", root / "src" / "a.txt"}}).has_value());
+    CHECK(cook::writePack(root / "set" / "2.pack", {{"a.txt", root / "src" / "other.txt"}, {"two", root / "src" / "other.txt"}}).has_value());
+    std::ofstream(root / "set" / "notes.txt") << "not a pack";
+    const auto set = pack::PackSet::openDirectory(root / "set");
+    CHECK((set && set->packs().size() == 2 && set->duplicates() == std::vector<std::string>{"a.txt"}));
+    CHECK((set && set->read("a.txt").value_or(std::vector<u8>{}) == std::vector<u8>{'h', 'e', 'l', 'l', 'o'} && set->read("two").has_value()));
+    CHECK(set && !set->read("three").has_value() && set->read("three").error().find("none of the packs") != std::string::npos);
+    CHECK(!pack::PackSet::openDirectory(root / "nowhere").has_value());
+
+    // Packed mode: a glTF, its .bin and its texture's cooked file, by name, from one pack.
+    const std::filesystem::path game = root / "game";
+    std::filesystem::create_directories(game / "models");
+    testing::writeModel(game / "models", 0); // m0.gltf, m0.bin, uses t0.tga
+    testing::writeTga(game / "models" / "t0.tga", 32, 5);
+    const assets::AssetNames names = *assets::AssetNames::make({.source_root = game, .cooked_root = root / "cooked"});
+    const std::filesystem::path cooked = *names.cooked("models/t0.tga", "srgb");
+    CHECK(cook::cookFile(game / "models" / "t0.tga", cooked, {.quality = cook::CookQuality::Fast}).has_value());
+    CHECK(cook::writePack(root / "game_packs" / "base.pack", {{"models/m0.gltf", game / "models" / "m0.gltf"}, {"models/m0.bin", game / "models" / "m0.bin"},
+                                                              {cooked.lexically_relative(root / "cooked").generic_string(), cooked}})
+              .has_value());
+    std::filesystem::remove_all(game); // no sources: only the pack
+    auto packs = pack::PackSet::openDirectory(root / "game_packs");
+    CHECK(packs.has_value());
+    const auto files = std::make_shared<const assets::PackedFiles>(assets::PackedFiles{names, packs ? std::make_shared<const pack::PackSet>(std::move(*packs)) : nullptr, {}});
+    {
+        assets::DecodeContext context({names.source("models/m0.gltf"), ""}, files);
+        const auto gltf = assets::loaders::decodeGltf(context);
+        CHECK(gltf.has_value() && gltf->meshes.size() == 1 && gltf->images.size() == 1);
+        if (gltf && gltf->images.size() == 1) {
+            assets::DecodeContext image(gltf->images[0].file, files);
+            const auto pixels = assets::loaders::decodeImageFile(image);
+            CHECK(pixels && pixels->format == SG_PIXELFORMAT_BC7_SRGBA && pixels->width == 32);
+            assets::DecodeContext linear({gltf->images[0].file, "linear"}, files); // never cooked linear: no fallback
+            const auto missing = assets::loaders::decodeImageFile(linear);
+            CHECK(!missing && missing.error().find("t0.tga@linear.ktx2") != std::string::npos);
+        }
+        assets::DecodeContext outside({root / "elsewhere.png", ""}, files);
+        CHECK(!outside.readFile(outside.file()).has_value());
+    }
+    const auto none = std::make_shared<const assets::PackedFiles>(assets::PackedFiles{names, nullptr, "pack: there are none"});
+    assets::DecodeContext without({names.source("models/m0.gltf"), ""}, none);
+    CHECK(!without.readFile(without.file()).has_value() && without.readFile(without.file()).error().find("there are none") != std::string::npos);
+}
+
 void testCookFiles(const std::filesystem::path& dir) {
     const std::filesystem::path root = dir / "res";
     std::filesystem::create_directories(root / "nested");
@@ -685,6 +795,8 @@ int main(int argc, char** argv) {
     testMatchName();
     testTextureSettings();
     testPlan(dir);
+    std::printf("cooker_test: packs\n");
+    testPacks(dir);
 
     std::filesystem::remove_all(dir);
     std::printf("cooker_test: %d checks, %d failed\n", g_checks, g_failures);

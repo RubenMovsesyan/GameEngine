@@ -49,14 +49,19 @@
 
 <h2 id="cook">Cooking (<code>--cook</code>)</h2>
 
-<pre><code>./run cooker --cook &lt;dir&gt; [--out .cooked] [--format BC7|BC5|BC4|RGBA8] [--quality fast|normal|high]
-             [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]</code></pre>
+<pre><code>./run cooker --cook [&lt;dir&gt;] [--project &lt;file&gt;] [--out &lt;dir&gt;] [--format BC7|BC5|BC4|RGBA8]
+             [--quality fast|normal|high] [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]</code></pre>
 
 <p>
   Headless: <code>main()</code> sees <code>--cook</code> and never opens a window or touches the GPU. Every source
   image under <code>&lt;dir&gt;</code> (<code>.png .jpg .jpeg .tga .bmp</code>, hidden directories skipped) is cooked,
-  one file per thread, to <code>&lt;out&gt;/&lt;path relative to dir&gt;@&lt;srgb|linear&gt;.ktx2</code>. The colour space is
-  in the name because one image can be wanted both ways. A bad file fails alone; the exit code is 1 if any did.
+  one file per thread, to where the project's asset names put it
+  (<a href="../../../engine/docs/assets/asset_names.html">asset names</a>: <code>assets.cooked.dir</code> and
+  <code>assets.cooked.name</code>, the variant being the colour space). <code>&lt;dir&gt;</code> defaults to
+  <code>assets.source</code> and <code>--out</code> overrides <code>assets.cooked.dir</code>. With no project: the
+  default layout, <code>&lt;out&gt;/&lt;path relative to dir&gt;@&lt;srgb|linear&gt;.ktx2</code>, out being
+  <code>.cooked</code>. The colour space is in the name because one image can be wanted both ways. A bad file fails
+  alone, and so does a file whose cooked name another already has (a flat pattern); the exit code is 1 if any did.
   It always re-cooks &mdash; there is no staleness check yet.
 </p>
 
@@ -141,7 +146,9 @@
     level sizes, too many levels, reserved or duplicate keys, unknown formats.</li>
   <li><strong>Files:</strong> <code>cookFile</code> on generated TGAs, a corrupt PNG and a missing file;
     <code>cookDirectory</code> on 4 and on 1 thread gives the same files with the same bytes, skips hidden
-    directories, and fails the corrupt file alone.</li>
+    directories, and fails the corrupt file alone. Cooked next to the sources
+    (<code>{dir}/{stem}.{variant}.ktx2</code>), the cooked files aren't picked up as sources; with a flat pattern
+    (<code>{stem}_{variant}.ktx2</code>) a second <code>b.tga</code> fails, naming the first.</li>
 </ul>
 
 <h2 id="window">The window</h2>

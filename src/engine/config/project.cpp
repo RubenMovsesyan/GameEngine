@@ -154,6 +154,12 @@ void Project::forEachLayer(std::string_view name, const std::function<void(const
     }
 }
 
+void Project::report(std::string path, std::string message) const {
+    Errors found;
+    found.add({file_.string(), 0, 0, std::move(path), std::move(message)});
+    addNew(found);
+}
+
 void Project::addNew(const Errors& found) const {
     for (const Error& error : found.list()) {
         const std::string text = error.format();

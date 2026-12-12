@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>assets::AssetNames — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+  <a href="../graphics/recorder.html">Recorder</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/clear_renderer.html">ClearRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+  <a href="../gpu/buffer_readback.html">BufferReadback</a>
+  <a href="../gpu/resource_allocator.html">ResourceAllocator</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a class="here" href="../assets/asset_names.html">Asset names</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+  <a href="../assets/ktx2.html">KTX2 format</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>assets::AssetNames</code></h1>
+<p class="lede">What an asset's name means on disk: the source file it names, and the name and
+place of each file cooked from it. One definition, set in the project file and shared by the
+engine (<code>AssetLibrary</code> resolves names with it) and the tools (the cooker writes
+cooked files where it says).</p>
+
+<h2 id="config">In the project file</h2>
+<pre><code>assets:
+  source: assets                    # load("textures/wood.png") reads assets/textures/wood.png
+  cooked:
+    dir: .cooked                    # cooked files go here...
+    name: "{path}@{variant}.ktx2"   # ...named this: .cooked/textures/wood.png@srgb.ktx2</code></pre>
+<ul>
+  <li><code>source</code> and <code>cooked.dir</code> are relative to the project file's directory.
+    The defaults are <code>assets</code>, <code>.cooked</code> and the pattern above.</li>
+  <li>A <strong>name</strong> is a path relative to <code>source</code>, with <code>/</code>
+    separators: <code>textures/wood.png</code>, or <code>models/crate.glb#mesh/0</code> with a
+    label (<a href="asset_library.html">AssetPath</a>). An absolute path still loads as it is,
+    so tools and tests that make their own files keep working.</li>
+  <li>Without a project, names are relative to the working directory: the library behaves as it
+    did before names existed.</li>
+</ul>
+
+<h2 id="pattern">The cooked name</h2>
+<p><code>cooked.name</code> is a cooked file's path inside <code>cooked.dir</code>, built from
+its source's name. For the name <code>textures/wood.png</code> cooked as sRGB:</p>
+<table>
+  <tr><th>Token</th><th>Becomes</th></tr>
+  <tr><td><code>{path}</code></td><td><code>textures/wood.png</code>: the whole name</td></tr>
+  <tr><td><code>{dir}</code></td><td><code>textures</code>: empty at the top level</td></tr>
+  <tr><td><code>{file}</code></td><td><code>wood.png</code></td></tr>
+  <tr><td><code>{stem}</code></td><td><code>wood</code></td></tr>
+  <tr><td><code>{ext}</code></td><td><code>png</code>, without the dot</td></tr>
+  <tr><td><code>{variant}</code></td><td><code>srgb</code> or <code>linear</code>: which cook of the source this is</td></tr>
+</table>
+<p>The pattern must contain <code>{variant}</code>: one image can be cooked both ways, since glTF
+asks for an image as colour in one material and as data in another. Empty parts collapse, so
+<code>{dir}/{file}</code> at the top level is <code>wood.png</code>. A pattern that can't work
+(no <code>{variant}</code>, an unknown token, an unclosed brace, a <code>..</code> that leaves
+<code>cooked.dir</code>) is an error against <code>assets.cooked.name</code> in the project's
+errors, and the default pattern is used.</p>
+
+<h3>Layouts</h3>
+<table>
+  <tr><th>Layout</th><th><code>cooked.dir</code></th><th><code>cooked.name</code></th><th><code>textures/wood.png</code> cooks to</th></tr>
+  <tr><td>A separate tree, mirroring the sources (the default)</td><td><code>.cooked</code></td><td><code>{path}@{variant}.ktx2</code></td><td><code>.cooked/textures/wood.png@srgb.ktx2</code></td></tr>
+  <tr><td>Next to the source</td><td>the same as <code>source</code></td><td><code>{dir}/{stem}.{variant}.ktx2</code></td><td><code>assets/textures/wood.srgb.ktx2</code></td></tr>
+  <tr><td>Flat</td><td><code>build/textures</code></td><td><code>{stem}_{variant}.ktx2</code></td><td><code>build/textures/wood_srgb.ktx2</code></td></tr>
+</table>
+<p>A flat pattern can give two sources one name (<code>a/wood.png</code> and
+<code>b/wood.png</code>). The cooker fails the later one, in sorted order, rather than letting it
+overwrite the first.</p>
+
+<h2 id="api">API</h2>
+<pre><code>#include &lt;engine/assets/asset_names.hpp&gt;
+
+class AssetNames {
+    public:
+        struct Layout {
+                std::filesystem::path source_root;              // empty: the working directory
+                std::filesystem::path cooked_root = ".cooked";
+                std::string cooked_name = "{path}@{variant}.ktx2";
+        };
+        AssetNames();                                             // the default layout
+        static std::expected&lt;AssetNames, std::string&gt; make(Layout layout);
+        static std::expected&lt;AssetNames, std::string&gt; fromSection(const engine::Assets&amp;, const std::filesystem::path&amp; root);
+
+        const Layout&amp; layout() const;
+        std::filesystem::path source(const std::filesystem::path&amp; name) const;               // the file a name stands for
+        std::optional&lt;std::filesystem::path&gt; name(const std::filesystem::path&amp; file) const; // and back; nullopt outside source_root
+        std::optional&lt;std::filesystem::path&gt; cooked(const std::filesystem::path&amp; name, std::string_view variant) const;
+};</code></pre>
+<ul>
+  <li><code>cooked()</code> takes a name, or an absolute file under the source root. A file
+    outside it, or a name that climbs out with <code>..</code>, has no cooked file: nullopt.</li>
+  <li><code>LibraryConfig::names</code> carries it into the library, which keeps it from
+    construction on: <code>setConfig()</code> doesn't change it, so <code>load()</code> reads it
+    without the lock. <code>library.resolve(name)</code> is <code>canonical(names().source(name))</code>,
+    the key a slot is found by. A name and the file's absolute path are the same asset.</li>
+  <li><code>assets::libraryConfig(project)</code> builds the whole <code>LibraryConfig</code>,
+    names included, from the project's <code>assets:</code> section.</li>
+</ul>
+
+<h2 id="later">Later</h2>
+<p>The engine doesn't read cooked files yet. When it does (cooked mode,
+<code>roadmap/cooked-textures-engine.md</code>), a name will resolve through <code>cooked()</code>
+to the file the cooker wrote, and then to a pack entry, chosen by <code>assets.mode</code>.</p>
+
+<footer>Source: <code>src/engine/assets/asset_names.hpp</code>, <code>src/engine/assets/asset_names.cpp</code>, <code>src/engine/config/schema/engine.idl</code></footer>
+</main>
+</div>
+</body>
+</html>

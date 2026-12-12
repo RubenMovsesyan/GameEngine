@@ -355,10 +355,16 @@ void testCookFiles(const std::filesystem::path& dir) {
     // One file: its metadata names the source.
     const CookSettings settings;
     const std::filesystem::path out = dir / "cooked";
-    const auto one = cook::cookFile(root / "a.tga", cook::cookedPath(root, out, "a.tga", settings), settings);
+    // The project's naming: here the default pattern, a tree mirroring the sources under out.
+    const auto layout = [&](std::filesystem::path cooked_root, std::string pattern = "{path}@{variant}.ktx2") {
+        return *assets::AssetNames::make({.source_root = root, .cooked_root = std::move(cooked_root), .cooked_name = std::move(pattern)});
+    };
+    const assets::AssetNames names = layout(out);
+    const auto one = cook::cookFile(root / "a.tga", *cook::cookedPath(names, "a.tga", settings), settings);
     CHECK(one.has_value());
-    CHECK(cook::cookedPath(root, out, "nested/b.tga", settings) == out / "nested" / "b.tga@srgb.ktx2");
-    CHECK(cook::cookedPath(root, out, root / "a.tga", {.color_space = ColorSpace::Linear}) == out / "a.tga@linear.ktx2");
+    CHECK(cook::cookedPath(names, "nested/b.tga", settings) == out / "nested" / "b.tga@srgb.ktx2");
+    CHECK(cook::cookedPath(names, root / "a.tga", {.color_space = ColorSpace::Linear}) == out / "a.tga@linear.ktx2");
+    CHECK(!cook::cookedPath(names, dir / "elsewhere.tga", settings)); // outside the source root
     if (one) {
         CHECK(std::filesystem::exists(one->output));
         CHECK(!std::filesystem::exists(std::filesystem::path(one->output).concat(".tmp")));
@@ -376,8 +382,8 @@ void testCookFiles(const std::filesystem::path& dir) {
     CHECK(!std::filesystem::exists(out / "broken.ktx2"));
 
     // The whole directory, on several threads and on one: the same files, the same bytes.
-    const cook::CookSummary many = cook::cookDirectory(root, dir / "many", settings, 4);
-    const cook::CookSummary single = cook::cookDirectory(root, dir / "single", settings, 1);
+    const cook::CookSummary many = cook::cookDirectory(layout(dir / "many"), settings, 4);
+    const cook::CookSummary single = cook::cookDirectory(layout(dir / "single"), settings, 1);
     CHECK(many.cooked.size() == 3);
     CHECK(many.failed.size() == 1);
     CHECK(!many.failed.empty() && many.failed.front().first == "broken.png");
@@ -388,9 +394,29 @@ void testCookFiles(const std::filesystem::path& dir) {
     }
     CHECK(!std::filesystem::exists(dir / "many" / ".hidden"));
 
+    // Next to the sources: the cooked root is the source root. A second cook doesn't pick the
+    // cooked files up as sources (they aren't images the cooker reads).
+    const cook::CookSummary beside = cook::cookDirectory(layout(root, "{dir}/{stem}.{variant}.ktx2"), settings);
+    CHECK(beside.cooked.size() == 3);
+    CHECK(std::filesystem::exists(root / "a.srgb.ktx2") && std::filesystem::exists(root / "nested/b.srgb.ktx2"));
+    CHECK(cook::listSourceImages(root).size() == 4);
+
+    // A flat pattern gives nested/b.tga and a second b.tga one name: the later one fails alone.
+    std::filesystem::create_directories(root / "other");
+    testing::writeTga(root / "other" / "b.tga", 32, 4);
+    const cook::CookSummary flat = cook::cookDirectory(layout(dir / "flat", "{stem}_{variant}.ktx2"), settings);
+    CHECK(flat.cooked.size() == 3);
+    CHECK(flat.failed.size() == 2); // broken.png, and the second b.tga
+    bool collided = false;
+    for (const auto& [source, error] : flat.failed) {
+        collided = collided || (source == "other/b.tga" && error.find("nested/b.tga") != std::string::npos);
+    }
+    CHECK(collided);
+    std::filesystem::remove_all(root / "other");
+
     // An empty directory cooks nothing and fails nothing.
     std::filesystem::create_directories(dir / "empty");
-    const cook::CookSummary none = cook::cookDirectory(dir / "empty", dir / "none", settings);
+    const cook::CookSummary none = cook::cookDirectory(*assets::AssetNames::make({.source_root = dir / "empty", .cooked_root = dir / "none"}), settings);
     CHECK(none.cooked.empty() && none.failed.empty());
 }
 

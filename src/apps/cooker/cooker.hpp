@@ -11,6 +11,7 @@
 #include <apps/cooker/preview/preview_renderer.hpp>
 
 #include <engine/app/application.hpp>
+#include <engine/assets/asset_names.hpp>
 #include <engine/graphics/presenter.hpp>
 
 #include <common.h>
@@ -72,8 +73,8 @@ class Cooker {
         void pollCookAll();
         bool busy() const;
 
-        std::filesystem::path m_root;
-        std::filesystem::path m_out;
+        std::filesystem::path m_root;  // the folder shown: the source root
+        assets::AssetNames m_names;    // where cooked files go, and their names: m_root's, with the project's layout
         std::optional<std::filesystem::path> m_select_on_scan; // --select
         std::optional<u32> m_quit_after;
         u32 m_idle_frames = 0;

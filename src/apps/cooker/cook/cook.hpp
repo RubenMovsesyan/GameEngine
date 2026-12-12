@@ -3,11 +3,13 @@
 #include <apps/cooker/cook/ktx2_writer.hpp>
 #include <apps/cooker/cook_settings.hpp>
 
+#include <engine/assets/asset_names.hpp>
 #include <engine/graphics/primitives/scene/texture.hpp>
 
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -51,10 +53,11 @@ struct CookedFile {
 // cookSource(), then writes `output` (writeKtx2: through a temporary and a rename). Any thread.
 std::expected<CookedFile, std::string> cookFile(const std::filesystem::path& source, const std::filesystem::path& output, const CookSettings& settings);
 
-// Where a source's cooked file goes: <out>/<source relative to root>@<srgb|linear>.ktx2.
-// The colour space is in the name because one image can be cooked both ways (glTF asks for an
-// image as colour in one material and as data in another).
-std::filesystem::path cookedPath(const std::filesystem::path& root, const std::filesystem::path& out, const std::filesystem::path& source, const CookSettings& settings);
+// Where a source's cooked file goes, as the project names it (assets::AssetNames, the project
+// file's assets.cooked): the variant is the colour space, srgb or linear, since one image can be
+// cooked both ways (glTF asks for an image as colour in one material and as data in another).
+// `source` is a name, or a file under the names' source root; nullopt for one outside it.
+std::optional<std::filesystem::path> cookedPath(const assets::AssetNames& names, const std::filesystem::path& source, const CookSettings& settings);
 
 // The source images under `root`, recursively, sorted, relative to it: the extensions the
 // engine's image loader reads. Skips hidden directories (.git, .build, .cooked, ...). Stops
@@ -73,9 +76,11 @@ struct CookSummary {
 // how many are done of how many in all.
 using CookProgress = std::function<void(std::size_t done, std::size_t total)>;
 
-// Cooks every source image under `root` into `out` (cookedPath), `threads` at a time (0: one
-// per hardware thread). Always cooks -- there's no staleness check yet. One bad file fails
-// alone. A stop request (`stop`) lets the files already started finish and skips the rest.
-CookSummary cookDirectory(const std::filesystem::path& root, const std::filesystem::path& out, const CookSettings& settings, unsigned threads = 0, const CookProgress& progress = {}, std::stop_token stop = {});
+// Cooks every source image under the names' source root to where cookedPath() puts it, `threads`
+// at a time (0: one per hardware thread). Always cooks -- there's no staleness check yet. One
+// bad file fails alone; so does a source whose cooked name another already has (a flat
+// pattern, "{stem}_{variant}.ktx2", and two "wood.png"s). A stop request (`stop`) lets the
+// files already started finish and skips the rest.
+CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& settings, unsigned threads = 0, const CookProgress& progress = {}, std::stop_token stop = {});
 
 } // namespace cooker::cook

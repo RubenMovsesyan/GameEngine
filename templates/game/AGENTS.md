@@ -11,10 +11,13 @@ build.cpp         the game's build (buildcpp): the engine, then the game (gameen
 engine.hpp        where the engine is: the #includes of its recipes and kEngineRoot. The one
                   file to change when the engine moves (../.. here; external/GameEngine in a game)
 project.yaml      every setting, by section (src/engine/docs/config/project.html); baked in
+assets/           the source assets (assets.source): load("textures/checker.png") reads
+                  assets/textures/checker.png. Cooked files go to .cooked/ (ignored)
 schema/game.idl   the game's own sections (optional): game: here, read into game::Game
-src/main.cpp      the game: the screen fades through game.colors; --frames N, --check-config
+src/main.cpp      the game: the screen fades through game.colors and loads game.logo by name
+                  (exit 1 if it fails); --frames N, --check-config
 run               build, then run: ./run [--profile <name>] [--set key.path=value] [args]
-.gitignore        a game repo's ignores (.build/, build, compile_commands.json)
+.gitignore        a game repo's ignores (.build/, build, compile_commands.json, .cooked/)
 ```
 
 - **Starting a game from it:** copy the directory into a new repo, add the engine as a
@@ -30,5 +33,8 @@ run               build, then run: ./run [--profile <name>] [--set key.path=valu
   to its own root.
 - In this repo it builds into its own `.build/` (ignored), so the first `./check` compiles the
   engine a second time there.
-- Later roadmap steps add to it (project-relative assets, cooking, packaging): keep it a
+- **Assets are loaded by name**, relative to `assets.source`, never by a path built from the
+  working directory: `project.yaml`'s `assets:` section says where names point and where
+  cooked files go (src/engine/docs/assets/asset_names.html).
+- Later roadmap steps add to it (cooking, packaging): keep it a
   game, not a test.

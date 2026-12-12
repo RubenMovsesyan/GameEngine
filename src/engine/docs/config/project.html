@@ -52,6 +52,10 @@
 <h2 id="file">The file</h2>
 <pre><code># templates/sandboxes/sandbox.yaml
 assets:
+  source: ../../test_assets   # what an asset's name is relative to
+  cooked:
+    dir: ../../test_assets/.cooked
+    name: "{path}@{variant}.ktx2"
   hot_reload: true
 
 profiles:
@@ -69,11 +73,12 @@ profiles:
 <h2 id="sections">The engine's sections</h2>
 <table>
   <tr><th>Section</th><th>Struct</th><th>Read by</th></tr>
-  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(section)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test does)</td></tr>
+  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: asset names (<code>source</code>, <code>cooked.dir</code>, <code>cooked.name</code>: <a href="../assets/asset_names.html">asset names</a>), threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(project)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test and the game template do); the cooker, for where cooked files go</td></tr>
 </table>
 <p>The keys, with their defaults and ranges, are in <code>engine.idl</code>. An empty
-<code>assets:</code> gives exactly <code>LibraryConfig</code>'s defaults, and
-<code>config_test</code> checks that they agree.</p>
+<code>assets:</code> gives exactly <code>LibraryConfig</code>'s defaults (but for
+<code>source</code>, <code>assets</code>, where a library without a project uses the working
+directory), and <code>config_test</code> checks that they agree.</p>
 
 <h2 id="layers">Profiles and --set</h2>
 <p>A section is read in layers into one struct. Each layer sets only the keys it has:</p>
@@ -109,11 +114,14 @@ engine's own files.</p>
 
 // In the State's constructor: Application read the project before building the State.
 explicit Game(app::Context&amp; app)
-    : assets(app.frameHooks(), assets::libraryConfig(app.project().section&lt;engine::Assets&gt;("assets"))) {}</code></pre>
+    : assets(app.frameHooks(), assets::libraryConfig(app.project())) {}</code></pre>
 <ul>
   <li><code>app::Context</code> takes <code>--project</code>, <code>--profile</code> and
     <code>--set</code> out of the command line. <code>context.argv()</code> doesn't have them,
     so a program's <code>CliParser</code>, which rejects unknown flags, never sees them.</li>
+  <li>A check the schema can't express (a pattern that can't work, two keys that contradict
+    each other) goes in with <code>project.report(path, message)</code>: logged and kept in
+    <code>errors()</code> like the rest.</li>
   <li><code>section&lt;T&gt;(name)</code> reads on every call. Its errors are logged and kept
     in <code>errors()</code>, each once, however often the section is read.</li>
   <li>A program without <code>Application</code> (a tool, a test):

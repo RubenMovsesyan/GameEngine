@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/assets/access_lock.hpp>
+#include <engine/assets/asset_names.hpp>
 #include <engine/assets/asset_path.hpp>
 #include <engine/assets/handle.hpp>
 #include <engine/assets/job_pool.hpp>
@@ -35,6 +36,9 @@
 namespace engine {
 struct Assets; // <idl/engine.hpp>
 }
+namespace config {
+class Project; // <engine/config/project.hpp>
+}
 
 namespace assets {
 
@@ -67,8 +71,11 @@ enum class Threading : u8 {
     OwnThread,
 };
 
-// Fixed at construction: threading, worker_threads. The rest can change with setConfig().
+// Fixed at construction: threading, worker_threads, names. The rest can change with setConfig().
 struct LibraryConfig {
+        // What a name means on disk: load("textures/wood.png") reads names.source(it). The
+        // default: relative to the working directory, as a plain path.
+        AssetNames names;
         Threading threading = Threading::FrameThread;
         u32 worker_threads = 0; // 0 = pick from the core count
         // Per-update() upload allowance. At least one upload always runs. Unset: 0.5 ms while the
@@ -90,9 +97,14 @@ struct LibraryConfig {
         f32 hot_reload_interval = 0.5f; // seconds between file checks
 };
 
-// The project file's `assets:` section (src/engine/config/schema/engine.idl) as a LibraryConfig:
-//   assets::AssetLibrary library(context, assets::libraryConfig(context.project().section<engine::Assets>("assets")));
-LibraryConfig libraryConfig(const engine::Assets& section);
+// The project file's `assets:` section (src/engine/config/schema/engine.idl) as a LibraryConfig,
+// its directories relative to root (the project file's directory). An unusable cooked-name
+// pattern is an error (what's wrong with assets.cooked.name).
+std::expected<LibraryConfig, std::string> libraryConfig(const engine::Assets& section, const std::filesystem::path& root);
+// The same, read from the project: the usual way.
+//   assets::AssetLibrary library(app.frameHooks(), assets::libraryConfig(app.project()));
+// A pattern error is added to the project's errors (and logged), and the default naming used.
+LibraryConfig libraryConfig(const config::Project& project);
 
 struct LibraryStats {
         usize resident_bytes = 0;
@@ -460,6 +472,11 @@ class AssetLibrary {
         void setConfig(const LibraryConfig& config);
         LibraryStats stats() const;
 
+        // How this library names files (LibraryConfig::names; fixed at construction).
+        const AssetNames& names() const { return m_names; }
+        // The canonical file a name loads: names().source(name), made absolute and canonical.
+        std::filesystem::path resolve(const std::filesystem::path& name) const { return canonical(m_names.source(name)); }
+
         static std::filesystem::path canonical(const std::filesystem::path& path);
 
     private:
@@ -624,6 +641,7 @@ class AssetLibrary {
 
         mutable std::mutex m_mutex; // everything below that is not atomic
         LibraryConfig m_config;
+        const AssetNames m_names; // m_config.names, never written again: read without the lock
         std::unordered_map<std::type_index, TypeInfo> m_types;
         SlotTable m_slots;
         std::vector<u32> m_free;
@@ -794,7 +812,7 @@ AssetHandle<T> Scope::load(const AssetPath& path, i32 priority) {
     }
     AssetLibrary& library = *m_anchor->library;
     // Resolving the path touches the file system: done before taking the lock.
-    const AssetPath full{AssetLibrary::canonical(path.file), path.label};
+    const AssetPath full{library.resolve(path.file), path.label};
     std::lock_guard lock(library.m_mutex);
     library.info<T>();
     const u32 index = library.loadSlot(typeid(T), full, priority);
@@ -875,7 +893,7 @@ AssetHandle<T> UploadContext::publishJob(std::string label, std::function<Result
 
 template <typename T>
 AssetHandle<T> UploadContext::load(const AssetPath& path) {
-    const AssetPath full{AssetLibrary::canonical(path.file), path.label};
+    const AssetPath full{m_library.resolve(path.file), path.label};
     std::lock_guard lock(m_library.m_mutex);
     m_library.info<T>();
     const u32 index = m_library.loadSlot(typeid(T), full, m_library.m_slots[m_self].priority);

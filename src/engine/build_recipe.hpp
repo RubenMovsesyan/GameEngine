@@ -178,6 +178,7 @@ struct GameEngine {
                 "src/engine/scene/draw.cpp",
 
                 "src/engine/assets/asset_library.cpp",
+                "src/engine/assets/asset_names.cpp",
                 "src/engine/assets/job_pool.cpp",
                 "src/engine/assets/loaders/defaults.cpp",
                 "src/engine/assets/loaders/gltf.cpp",

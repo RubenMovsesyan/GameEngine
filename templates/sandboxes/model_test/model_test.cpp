@@ -107,10 +107,13 @@ void parseCli(app::Context& app, Sandbox& sandbox) {
     if (model_ext != ".glb" && model_ext != ".gltf") {
         RLOG(LL_FATAL, "--model <path>.glb|.gltf is required");
     }
-    sandbox.model_path = *model_arg;
+    // A file on the command line is relative to the working directory, if it's there; otherwise
+    // it's an asset name, relative to sandbox.yaml's assets.source (the repo's test_assets/):
+    // --model models/<name>.glb.
+    sandbox.model_path = std::filesystem::exists(*model_arg) ? std::filesystem::absolute(*model_arg) : std::filesystem::path(*model_arg);
 }
 
-Sandbox::Sandbox(app::Context& app) : assets(app.frameHooks(), assets::libraryConfig(app.project().section<engine::Assets>("assets"))) {
+Sandbox::Sandbox(app::Context& app) : assets(app.frameHooks(), assets::libraryConfig(app.project())) {
     Sandbox& sandbox = *this;
     parseCli(app, sandbox);
 

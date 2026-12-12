@@ -33,14 +33,16 @@
 
 <h2 id="what">What it is</h2>
 <p>The screen fades through the colours in <code>project.yaml</code>'s <code>game:</code>
-section, a section the game defines itself in <code>schema/game.idl</code>. It is small on
-purpose. Each later roadmap step (project-relative assets, cooking, packaging) adds what a
-game needs to it.</p>
+section, a section the game defines itself in <code>schema/game.idl</code>. It also loads one
+texture, <code>game.logo</code>, by its asset name (<code>textures/checker.png</code>, relative
+to <code>assets.source</code>: <a href="../../../src/engine/docs/assets/asset_names.html">asset
+names</a>), and exits with 1 if that fails. It is small on purpose. Each later roadmap step
+(cooking, packaging) adds what a game needs to it.</p>
 <pre><code>cd templates/game
 ./run                              # build, then run
 ./run --profile fast               # the fast profile over project.yaml
 ./run --set game.fade_seconds=5    # one key
-./run --check-config               # read every section, print what's wrong, no window</code></pre>
+./run --check-config               # read every section, check game.logo's file exists, no window</code></pre>
 
 <h2 id="files">The files</h2>
 <table>
@@ -48,6 +50,7 @@ game needs to it.</p>
   <tr><td><code>build.cpp</code></td><td>The build (buildcpp). It registers the libraries, the engine (<code>gameengine::GameEngine</code>) and the game (<code>gameengine::Game</code>, <code>recipes/game.hpp</code>): sources, the project file baked in, the game's schemas. It also declares what the game's code includes (<code>nodes</code>, <code>externals</code>).</td></tr>
   <tr><td><code>engine.hpp</code></td><td>Where the engine is: the <code>#include</code>s of its recipes, and <code>kEngineRoot</code>. The only file that changes when the engine moves.</td></tr>
   <tr><td><code>project.yaml</code></td><td>Every setting, by section (<a href="../../../src/engine/docs/config/project.html">project file</a>). The engine's sections are defined in the engine's <code>engine.idl</code>.</td></tr>
+  <tr><td><code>assets/</code></td><td>The game's source assets: <code>assets.source</code>. Names are paths inside it. Cooked files go to <code>.cooked/</code> (ignored), mirroring it, as <code>assets.cooked</code> says.</td></tr>
   <tr><td><code>schema/game.idl</code></td><td>The game's own sections (optional), read as <code>game::Game</code> through <code>&lt;idl/game.hpp&gt;</code>.</td></tr>
   <tr><td><code>src/main.cpp</code></td><td>The game: an <code>app::Application</code> whose State reads <code>game:</code> from the project.</td></tr>
   <tr><td><code>run</code></td><td>Builds, then runs <code>.build/bin/game</code> with any arguments.</td></tr>

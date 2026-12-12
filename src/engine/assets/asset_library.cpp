@@ -1,6 +1,7 @@
 #include <engine/assets/asset_library.hpp>
 
 #include <engine/gpu/handle.hpp>
+#include <engine/config/project.hpp>
 #include <idl/engine.hpp>
 
 #include <cxxabi.h>
@@ -15,9 +16,14 @@
 
 namespace assets {
 
-LibraryConfig libraryConfig(const engine::Assets& section) {
+std::expected<LibraryConfig, std::string> libraryConfig(const engine::Assets& section, const std::filesystem::path& root) {
     constexpr usize mib = usize{1} << 20;
+    auto names = AssetNames::fromSection(section, root);
+    if (!names) {
+        return std::unexpected(names.error()); // about assets.cooked.name, the only part that can fail
+    }
     LibraryConfig out;
+    out.names = std::move(*names);
     out.threading = section.threading == engine::AssetThreading::own_thread ? Threading::OwnThread : Threading::FrameThread;
     out.worker_threads = section.worker_threads;
     out.upload_ms = section.upload_ms;
@@ -29,6 +35,18 @@ LibraryConfig libraryConfig(const engine::Assets& section) {
     out.hot_reload = section.hot_reload;
     out.hot_reload_interval = section.hot_reload_interval;
     return out;
+}
+
+LibraryConfig libraryConfig(const config::Project& project) {
+    const engine::Assets section = project.section<engine::Assets>("assets");
+    auto config = libraryConfig(section, project.root());
+    if (config) {
+        return std::move(*config);
+    }
+    project.report("assets.cooked.name", config.error());
+    engine::Assets fallback = section;
+    fallback.cooked.name = engine::CookedFiles{}.name;
+    return *libraryConfig(fallback, project.root());
 }
 
 namespace {
@@ -148,7 +166,7 @@ void Scope::wait() {
 // --- Construction, lookup --------------------------------------------------------------------
 
 AssetLibrary::AssetLibrary(LibraryConfig config)
-    : m_config(config), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
+    : m_config(config), m_names(config.names), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
       m_pool(std::make_unique<JobPool>(pickWorkerCount(config.worker_threads))) {
     if (m_config.threading == Threading::OwnThread) {
         m_thread = std::thread([this] { threadLoop(); });
@@ -207,6 +225,7 @@ void AssetLibrary::setConfig(const LibraryConfig& config) {
     m_config = config;
     m_config.threading = fixed.threading;
     m_config.worker_threads = fixed.worker_threads;
+    m_config.names = fixed.names;
     m_evict_dirty = true; // the budget may have shrunk
     if (m_thread.joinable()) { // and hot reload may have been switched on
         std::lock_guard inbox(m_inbox->mutex);

@@ -3,7 +3,9 @@
 #include <apps/cooker/cook/decode.hpp>
 
 #include <engine/app/cli_parser.hpp>
+#include <engine/assets/asset_library.hpp>
 #include <engine/assets/ktx2.hpp>
+#include <engine/config/project.hpp>
 #include <engine/assets/loaders/image.hpp>
 
 #include <imgui.h>
@@ -60,7 +62,17 @@ Cooker::Cooker(app::Context& context) {
     cli.defineArg<std::string>("select");
     cli.defineArg<u32>("frames");
     cli.parse();
-    m_out = std::filesystem::absolute(cli.arg<std::string>("out").value_or(".cooked"));
+    // The project's naming (its assets: section), if there is a project file; --root and --out
+    // override its source and cooked directories.
+    if (!context.project().file().empty()) {
+        m_names = assets::libraryConfig(context.project()).names;
+    }
+    assets::AssetNames::Layout layout = m_names.layout();
+    if (const auto out = cli.arg<std::string>("out")) {
+        layout.cooked_root = *out;
+    }
+    layout.cooked_root = std::filesystem::absolute(layout.cooked_root).lexically_normal();
+    m_names = *assets::AssetNames::make(layout);
     m_quit_after = cli.arg<u32>("frames");
     if (const auto select = cli.arg<std::string>("select")) {
         m_select_on_scan = *select;
@@ -69,13 +81,17 @@ Cooker::Cooker(app::Context& context) {
     context.debugUI().setVisible(true);
     m_preview_panel.source().empty = "select an image on the left";
     m_preview_panel.cooked().empty = "press Cook";
-    setRoot(std::filesystem::absolute(cli.arg<std::string>("root").value_or(".")));
+    const std::filesystem::path project_root = m_names.layout().source_root.empty() ? std::filesystem::path(".") : m_names.layout().source_root;
+    setRoot(std::filesystem::absolute(cli.arg<std::string>("root").value_or(project_root.string())));
 }
 
 // --- the folder -----------------------------------------------------------------------------------
 
 void Cooker::setRoot(const std::filesystem::path& root) {
     m_root = root.lexically_normal();
+    assets::AssetNames::Layout layout = m_names.layout();
+    layout.source_root = m_root;
+    m_names = *assets::AssetNames::make(layout); // the pattern was already accepted
     m_browser.setScanning(m_root);
     m_preview_panel.source() = {.empty = "select an image on the left"};
     m_preview_panel.cooked() = {.empty = "press Cook"};
@@ -169,7 +185,7 @@ void Cooker::cookSelected() {
         return;
     }
     m_preview_panel.cooked() = {.empty = "cooking..."};
-    m_cook.start([root = m_root, out = m_out, relative = *selected, settings = m_settings](std::stop_token) {
+    m_cook.start([root = m_root, names = m_names, relative = *selected, settings = m_settings](std::stop_token) {
         SingleCook job{.relative = relative, .settings = settings, .result = std::unexpected(std::string())};
         const auto start = std::chrono::steady_clock::now();
         auto cooked = cook::cookSource(root / relative, settings);
@@ -177,7 +193,12 @@ void Cooker::cookSelected() {
             job.result = std::unexpected(cooked.error());
             return job;
         }
-        CookedPreview preview{.format = cooked->cooked.format, .output = cook::cookedPath(root, out, relative, settings)};
+        const auto output = cook::cookedPath(names, relative, settings);
+        if (!output) {
+            job.result = std::unexpected("has no cooked name (assets.cooked.name)");
+            return job;
+        }
+        CookedPreview preview{.format = cooked->cooked.format, .output = *output};
         if (auto written = cook::writeKtx2(cooked->cooked, preview.output); !written) {
             job.result = std::unexpected(written.error());
             return job;
@@ -242,9 +263,10 @@ void Cooker::cookAll() {
     }
     m_all_done = 0;
     m_all_total = 0;
-    m_log.add(gui::LogPanel::Level::Info, "cooking every image under %s into %s", m_root.string().c_str(), m_out.string().c_str());
-    m_cook_all.start([this, root = m_root, out = m_out, settings = m_settings](std::stop_token stop) {
-        return cook::cookDirectory(root, out, settings, 0, [this](std::size_t done, std::size_t total) {
+    m_log.add(gui::LogPanel::Level::Info, "cooking every image under %s into %s, as %s", m_root.string().c_str(), m_names.layout().cooked_root.string().c_str(),
+              m_names.layout().cooked_name.c_str());
+    m_cook_all.start([this, names = m_names, settings = m_settings](std::stop_token stop) {
+        return cook::cookDirectory(names, settings, 0, [this](std::size_t done, std::size_t total) {
             m_all_total.store(total, std::memory_order_relaxed);
             m_all_done.store(done, std::memory_order_relaxed); }, stop);
     });
@@ -327,7 +349,14 @@ void Cooker::frame(app::Context& context) {
             if (const auto format = cook::cookedFormat(m_settings); !format) {
                 status.invalid = format.error();
             }
-            switch (m_settings_panel.draw(layout.settings, m_settings, m_out, status)) {
+            std::filesystem::path out = m_names.layout().cooked_root;
+            const auto action = m_settings_panel.draw(layout.settings, m_settings, out, status);
+            if (out != m_names.layout().cooked_root) {
+                assets::AssetNames::Layout changed = m_names.layout();
+                changed.cooked_root = out;
+                m_names = *assets::AssetNames::make(changed);
+            }
+            switch (action) {
                 case gui::SettingsPanel::Action::Cook:
                     cookSelected();
                     break;

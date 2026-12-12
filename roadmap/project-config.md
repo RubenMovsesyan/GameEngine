@@ -279,7 +279,9 @@ templates/sandboxes/
 # project.yaml, at the game's root. Paths are relative to this file.
 assets:
   source: assets           # load("textures/wood.png") means assets/textures/wood.png
-  cooked: .cooked          # the packager and cooker write here; the engine reads here
+  cooked:                  # the packager and cooker write here; the engine reads here
+    dir: .cooked
+    name: "{path}@{variant}.ktx2"   # or "{dir}/{stem}.{variant}.ktx2" with dir: assets
   mode: source             # source | cooked | packed
   hot_reload: true
   memory_budget_mb: 512
@@ -592,6 +594,25 @@ parse.
    - `check_deps.py`: a template with no `recipe.hpp` declares its lists in `build.cpp`, and
      its own paths (`src/main.cpp`) are relative to its root.
 4. **Project-relative asset names** in AssetLibrary. The sandboxes move over.
+
+   *Done 2026-12-11* (src/engine/docs/assets/asset_names.html):
+   - `assets::AssetNames` (`assets/asset_names.hpp`): name -> source file, file -> name, and
+     name + variant -> cooked file. One definition for the engine and the tools.
+   - The whole layout is configurable, as the user asked: `assets.source`, and `assets.cooked`
+     became a section, `{dir, name}`, where the plan had a scalar. `name` is a pattern over
+     `{path} {dir} {file} {stem} {ext} {variant}`, so a mirrored tree
+     (`{path}@{variant}.ktx2`, the default and the cooker's old naming), next to the source
+     (`dir: assets`, `{dir}/{stem}.{variant}.ktx2`) and flat layouts are all settings.
+     A bad pattern is a project error (`Project::report`), and the default is used.
+   - `LibraryConfig::names`, fixed at construction; `AssetLibrary::resolve(name)`.
+     `assets::libraryConfig(project)` builds the whole config. Absolute paths load as before.
+   - The cooker names its output through it (`cookedPath(names, ...)`,
+     `cookDirectory(names, ...)`): `--project`, with `--cook <dir>`/`--root`/`--out` as
+     overrides. A pattern that gives two sources one name fails the later one.
+   - `sandbox.yaml`: `source: ../../test_assets`, so `--model models/...` is a name.
+     The game template got `assets/textures/checker.png`, loaded by name as `game.logo`;
+     `./check gpu` fails if it doesn't load, `--check-config` if the file is missing.
+   - `assets.mode` waits for step 6, which is where it first means something.
 5. **`libs/cook`** split out of the cooker, with no change in behaviour: `cooker_test`
    passes as it is.
 6. **Cooked mode in the engine.** [cooked-textures-engine.md](cooked-textures-engine.md) steps

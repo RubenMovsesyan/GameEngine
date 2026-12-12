@@ -5,8 +5,9 @@ An application node: turns source assets into cooked ones -- textures first (PNG
 layout, the dependency rule, building, `./check`) are in the root `AGENTS.md`.
 
 **Status:** cooked files can be written: `--cook <dir>` (headless) decodes every source image with
-the engine's decoder, encodes each mip level (bc7enc_rdo) and writes a KTX2 per image into
-`.cooked/`. The window does the same for the selected image (or all) and shows it next to its
+the engine's decoder, encodes each mip level (bc7enc_rdo) and writes a KTX2 per image where
+the project's asset names say (`assets.cooked`, `assets::AssetNames`; without a project,
+`.cooked/<path>@<color>.ktx2`). The window does the same for the selected image (or all) and shows it next to its
 source with its PSNR. Not yet: a staleness check (it always re-cooks), Zstd, embedded glTF
 images, and the engine reading cooked files. Docs:
 `docs/index.html` here.
@@ -51,12 +52,14 @@ Namespaces: `cooker::`, `cooker::cook::`, `cooker::gui::`, `cooker::preview::`.
 ## Running
 
 ```sh
-./run cooker [--root <dir>] [--out <dir>]   # browse <dir> (default .), cook into <out> (default .cooked)
+./run cooker [--project <file>]   # browse the project's assets.source, cook as its assets.cooked says
+./run cooker [--root <dir>] [--out <dir>]   # override them (no project: ., and .cooked)
 ./run cooker --select <file>      # once listed, select <file> (relative to the root) and cook it
 ./run cooker --frames 60          # quit 60 frames after the last job (./check gpu: --select + --frames, normal and ASan)
-./run cooker --cook <dir> [--out .cooked] [--format BC7|BC5|BC4|RGBA8] [--quality fast|normal|high]
-             [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]
-                                  # headless: every image under <dir> -> <out>/<path>@<color>.ktx2
+./run cooker --cook [<dir>] [--project <file>] [--out <dir>] [--format BC7|BC5|BC4|RGBA8]
+             [--quality fast|normal|high] [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]
+                                  # headless: every image under <dir> (default: assets.source) to
+                                  # where assets.cooked says (default <out>/<path>@<color>.ktx2)
 ./run cooker_test                 # the cook/ checks; non-zero on failure
 ```
 

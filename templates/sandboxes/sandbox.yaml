@@ -9,6 +9,12 @@
 # this file.
 
 assets:
+  # Names are relative to the repo's test_assets/ (tools/fetch_test_assets.py fills it):
+  #   ./run model_test --model models/marble_bust_01/marble_bust_01_2k.gltf
+  source: ../../test_assets
+  cooked:
+    dir: ../../test_assets/.cooked      # the cooker's output, mirroring test_assets/
+    name: "{path}@{variant}.ktx2"
   hot_reload: true          # model_test: save a .glb again and it updates live
 
 profiles:

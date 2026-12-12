@@ -57,6 +57,11 @@ class Project {
         // Every problem so far: the file's, the profile's, and those of each section read.
         const Errors& errors() const { return errors_; }
 
+        // A problem a reader found beyond the schema's types and ranges (a pattern that can't
+        // work, two settings that contradict each other), at the key path `path`. Added to
+        // errors() and logged, once.
+        void report(std::string path, std::string message) const;
+
         // The section `name`, read into T: its defaults, then the file, the profile and each
         // --set over them. Errors are added to errors() (each once, however often the section
         // is read) and logged. An absent section is T's defaults; a key inside it that T

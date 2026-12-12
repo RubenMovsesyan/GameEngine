@@ -52,6 +52,7 @@
 
   <h4>assets</h4>
   <a href="assets/asset_library.html">AssetLibrary</a>
+  <a href="assets/asset_names.html">Asset names</a>
   <a href="assets/job_pool.html">JobPool</a>
   <a href="assets/defaults.html">registerDefaultLoaders</a>
   <a href="assets/gltf.html">glTF loader</a>
@@ -102,7 +103,7 @@
 </div>
 <div class="box">
   <div class="name">assets/</div>
-  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: every asset by handle — decoded on workers, uploaded under a per-frame budget, kept resident by scopes, evicted over a memory budget, reloaded when files change. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; <a href="assets/ktx2.html"><code>ktx2.hpp</code></a> defines the cooked-texture file format the cooker app writes; cgltf and stb_image are implementation details of that directory alone.</div>
+  <div class="desc"><a href="assets/asset_library.html">AssetLibrary</a>: every asset by handle, by a name relative to the project's assets (<a href="assets/asset_names.html">asset names</a>, which also say where cooked files go) — decoded on workers, uploaded under a per-frame budget, kept resident by scopes, evicted over a memory budget, reloaded when files change. Built-in loaders (<a href="assets/gltf.html">glTF</a>, <a href="assets/image.html">image</a>) live in <code>assets/loaders/</code>; <a href="assets/ktx2.html"><code>ktx2.hpp</code></a> defines the cooked-texture file format the cooker app writes; cgltf and stb_image are implementation details of that directory alone.</div>
 </div>
 <div class="box">
   <div class="name">app/</div>

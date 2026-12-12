@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string_view>
 #include <system_error>
@@ -157,10 +158,8 @@ std::expected<CookedFile, std::string> cookFile(const std::filesystem::path& sou
     return CookedFile{source, output, cooked->source_bytes, std::filesystem::file_size(output, error)};
 }
 
-std::filesystem::path cookedPath(const std::filesystem::path& root, const std::filesystem::path& out, const std::filesystem::path& source, const CookSettings& settings) {
-    std::filesystem::path relative = source.is_absolute() ? source.lexically_relative(root) : source;
-    relative += "@" + std::string(kColorSpaceNames[static_cast<std::size_t>(settings.color_space)]) + ".ktx2";
-    return out / relative;
+std::optional<std::filesystem::path> cookedPath(const assets::AssetNames& names, const std::filesystem::path& source, const CookSettings& settings) {
+    return names.cooked(source, kColorSpaceNames[static_cast<std::size_t>(settings.color_space)]);
 }
 
 bool isSourceImage(const std::filesystem::path& path) {
@@ -191,14 +190,36 @@ std::vector<std::filesystem::path> listSourceImages(const std::filesystem::path&
     return files;
 }
 
-CookSummary cookDirectory(const std::filesystem::path& root, const std::filesystem::path& out, const CookSettings& settings, unsigned threads, const CookProgress& progress, std::stop_token stop) {
-    const std::vector<std::filesystem::path> sources = listSourceImages(root);
+CookSummary cookDirectory(const assets::AssetNames& names, const CookSettings& settings, unsigned threads, const CookProgress& progress, std::stop_token stop) {
+    const std::filesystem::path& root = names.layout().source_root;
+    std::vector<std::filesystem::path> sources = listSourceImages(root.empty() ? std::filesystem::path(".") : root);
+
+    // Each source's cooked file, decided up front: a pattern that gives two sources one name
+    // fails the later ones (in sorted order), rather than letting them overwrite each other.
+    CookSummary summary;
+    std::vector<std::filesystem::path> outputs;
+    std::map<std::filesystem::path, std::filesystem::path> claimed; // output -> its source
+    std::erase_if(sources, [&](const std::filesystem::path& relative) {
+        const auto output = cookedPath(names, relative, settings);
+        if (!output) {
+            summary.failed.emplace_back(relative, "has no cooked name (assets.cooked.name)");
+            return true;
+        }
+        const auto [it, fresh] = claimed.emplace(*output, relative);
+        if (!fresh) {
+            summary.failed.emplace_back(relative, "cooks to " + output->string() + ", as " + it->second.string() + " does (assets.cooked.name gives them one name)");
+            return true;
+        }
+        outputs.push_back(*output);
+        return false;
+    });
+    const std::size_t total = sources.size() + summary.failed.size();
+
     if (threads == 0) {
         threads = std::max(1u, std::thread::hardware_concurrency());
     }
     threads = std::min<unsigned>(threads, std::max<std::size_t>(sources.size(), 1));
 
-    CookSummary summary;
     std::mutex mutex;
     std::atomic<std::size_t> next{0};
     {
@@ -207,7 +228,7 @@ CookSummary cookDirectory(const std::filesystem::path& root, const std::filesyst
             workers.emplace_back([&] {
                 for (std::size_t index = next++; index < sources.size() && !stop.stop_requested(); index = next++) {
                     const std::filesystem::path& relative = sources[index];
-                    auto result = cookFile(root / relative, cookedPath(root, out, relative, settings), settings);
+                    auto result = cookFile(names.source(relative), outputs[index], settings);
                     const std::scoped_lock lock(mutex);
                     if (result) {
                         summary.cooked.push_back(std::move(*result));
@@ -215,7 +236,7 @@ CookSummary cookDirectory(const std::filesystem::path& root, const std::filesyst
                         summary.failed.emplace_back(relative, result.error());
                     }
                     if (progress) {
-                        progress(summary.cooked.size() + summary.failed.size(), sources.size());
+                        progress(summary.cooked.size() + summary.failed.size(), total);
                     }
                 }
             });

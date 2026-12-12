@@ -5,7 +5,15 @@
 # The engine's sections are defined (keys, defaults, ranges) in the engine's
 # src/engine/config/schema/engine.idl; the game's own in schema/game.idl.
 
+assets:
+  source: assets            # load("textures/checker.png") reads assets/textures/checker.png
+  cooked:
+    dir: .cooked            # where the cooker writes, a tree mirroring assets/ ...
+    name: "{path}@{variant}.ktx2"   # ... as .cooked/textures/checker.png@srgb.ktx2
+    # Next to the sources instead: dir: assets, name: "{dir}/{stem}.{variant}.ktx2"
+
 game:
+  logo: textures/checker.png  # an asset name: relative to assets.source
   colors:
     - { r: 0.05, g: 0.05, b: 0.10 }
     - { r: 0.10, g: 0.30, b: 0.50 }

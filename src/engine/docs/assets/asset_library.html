@@ -52,6 +52,7 @@
 
   <h4>assets</h4>
   <a class="here" href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/asset_names.html">Asset names</a>
   <a href="../assets/job_pool.html">JobPool</a>
   <a href="../assets/defaults.html">registerDefaultLoaders</a>
   <a href="../assets/gltf.html">glTF loader</a>
@@ -336,7 +337,14 @@ class AssetLibrary {
         void setConfig(const LibraryConfig&amp; config);
         LibraryStats stats() const;
 
+        // LibraryConfig::names, fixed at construction (asset_names.html).
+        const AssetNames&amp; names() const;
+        // The canonical file a name loads: canonical(names().source(name)).
+        std::filesystem::path resolve(const std::filesystem::path&amp; name) const;
         static std::filesystem::path canonical(const std::filesystem::path&amp; path);</code></pre>
+<p>A name passed to <code>load()</code> is relative to the project's <code>assets.source</code>
+(<a href="asset_names.html">asset names</a>); an absolute path loads as it is. Without a
+project, names are relative to the working directory.</p>
 
 <h2 id="update">Who calls <code>update()</code></h2>
 <p><code>update()</code> is what makes loaded assets appear and evicted ones go: it wraps finished

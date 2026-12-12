@@ -185,6 +185,78 @@ void testPaths() {
     CHECK((AssetPath{fs::path("odd#name.png")}.file == "odd#name.png"));
 }
 
+// AssetNames: what a name means on disk, for each cooked layout the project file can describe.
+void testNames() {
+    const AssetNames plain;
+    CHECK(plain.source("a/b.png") == "a/b.png"); // the default: relative to the working directory
+    CHECK(plain.cooked("a/b.png", "srgb") == fs::path(".cooked/a/b.png@srgb.ktx2"));
+
+    const fs::path root = g_dir / "names";
+    const auto make = [&](std::string pattern, fs::path cooked_root) {
+        return AssetNames::make({.source_root = root, .cooked_root = std::move(cooked_root), .cooked_name = std::move(pattern)});
+    };
+    const auto mirrored = make("{path}@{variant}.ktx2", g_dir / "cooked");
+    CHECK(mirrored.has_value());
+    if (mirrored) {
+        CHECK(mirrored->source("textures/wood.png") == root / "textures/wood.png");
+        CHECK(mirrored->source("/abs/x.png") == "/abs/x.png"); // absolute: as it is
+        CHECK(mirrored->cooked("textures/wood.png", "srgb") == g_dir / "cooked/textures/wood.png@srgb.ktx2");
+        CHECK(mirrored->cooked(root / "textures/wood.png", "linear") == g_dir / "cooked/textures/wood.png@linear.ktx2");
+        CHECK(!mirrored->cooked("/elsewhere/wood.png", "srgb")); // outside the source root: no cooked file
+        CHECK(!mirrored->cooked("../up.png", "srgb"));
+        CHECK(mirrored->name(root / "textures" / ".." / "textures/wood.png") == fs::path("textures/wood.png"));
+        CHECK(!mirrored->name(g_dir / "other.png"));
+    }
+    // Next to the source: the cooked root is the source root.
+    const auto beside = make("{dir}/{stem}.{variant}.ktx2", root);
+    CHECK(beside.has_value());
+    if (beside) {
+        CHECK(beside->cooked("textures/wood.png", "srgb") == root / "textures/wood.srgb.ktx2");
+        CHECK(beside->cooked("top.png", "linear") == root / "top.linear.ktx2"); // an empty {dir} collapses
+    }
+    const auto flat = make("{stem}_{ext}_{variant}.ktx2", g_dir / "flat");
+    CHECK(flat && flat->cooked("a/b/wood.png", "srgb") == g_dir / "flat/wood_png_srgb.ktx2");
+    const auto typed = make("textures/{file}/{variant}.ktx2", g_dir / "typed");
+    CHECK(typed && typed->cooked("x/wood.png", "srgb") == g_dir / "typed/textures/wood.png/srgb.ktx2");
+
+    const auto error = [&](std::string pattern) {
+        const auto made = make(std::move(pattern), g_dir / "c");
+        return made ? std::string() : made.error();
+    };
+    CHECK(error("{path}.ktx2").find("must contain {variant}") != std::string::npos);
+    CHECK(error("{path}@{varaint}.ktx2").find("unknown `{varaint}`") != std::string::npos);
+    CHECK(error("{path@{variant}.ktx2").find("unknown") != std::string::npos);
+    CHECK(error("{path}@{variant").find("no `}`") != std::string::npos);
+    CHECK(error("path}@{variant}").find("no `{`") != std::string::npos);
+    CHECK(error("../{path}@{variant}").find("`..`") != std::string::npos);
+}
+
+// A library with a source root: a relative name loads from under it, and is the same asset as
+// the file's absolute path.
+void testNamedLoads() {
+    const fs::path root = g_dir / "named";
+    fs::create_directories(root / "sub");
+    std::ofstream(root / "sub/n.txt", std::ios::binary) << "by name";
+    LibraryConfig config = tight();
+    config.names = *AssetNames::make({.source_root = root});
+    AssetLibrary library(config);
+    registerTestTypes(library);
+    CHECK(library.resolve("sub/n.txt") == AssetLibrary::canonical(root / "sub/n.txt"));
+    const auto by_name = library.load<Blob>("sub/n.txt");
+    const auto by_path = library.load<Blob>(root / "sub/n.txt");
+    CHECK(by_name == by_path);
+    library.waitAll();
+    CHECK(library.get(by_name) != nullptr && library.get(by_name)->text == "by name");
+    const auto missing = library.load<Blob>("sub/none.txt");
+    library.waitAll();
+    CHECK(library.state(missing) == AssetState::Failed);
+    LibraryConfig changed = library.config();
+    changed.names = AssetNames(); // fixed at construction: setConfig keeps the library's own
+    library.setConfig(changed);
+    CHECK(library.resolve("sub/n.txt") == AssetLibrary::canonical(root / "sub/n.txt"));
+    CHECK(library.config().names.layout().source_root == root);
+}
+
 void testJobPool() {
     std::vector<int> order;
     std::atomic<bool> gate{false};
@@ -999,6 +1071,8 @@ int main() {
 
     const std::vector<std::pair<const char*, void (*)()>> tests = {
         {"paths", testPaths},
+        {"names", testNames},
+        {"named loads", testNamedLoads},
         {"job pool", testJobPool},
         {"load and share", testLoadAndShare},
         {"failures", testFailures},

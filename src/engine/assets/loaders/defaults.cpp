@@ -42,6 +42,7 @@ MeshData unitCube() {
 
 void registerDefaultLoaders(AssetLibrary& library) {
     library.setDecoder<Texture, PixelData>({".png", ".jpg", ".jpeg", ".tga", ".bmp"}, decodeImageFile);
+    library.setDecoder<Texture, PixelData>({".ktx2"}, decodeKtx2File); // a cooked texture, loaded by its own path
     library.setUploader<Texture, PixelData>(uploadTexture);
     library.setUploader<StandardMesh, MeshData>(uploadMesh);
 

@@ -99,6 +99,12 @@ void buildMipChain(graphics::primitives::scene::PixelData&amp; pixels);
 // Decoder for image files. Label: &quot;&quot; or &quot;srgb&quot;, or &quot;linear&quot;.
 Result&lt;graphics::primitives::scene::PixelData&gt; decodeImageFile(DecodeContext&amp; context);
 
+// A cooked texture, parsed in place (assets::ktx2::parse): the file's bytes become the pixels,
+// each level an offset into them. Nothing is copied or decoded.
+Result&lt;graphics::primitives::scene::PixelData&gt; decodeKtx2(std::vector&lt;u8&gt;&amp;&amp; file);
+// Decoder for .ktx2 files. The format, so the colour space, is the file's.
+Result&lt;graphics::primitives::scene::PixelData&gt; decodeKtx2File(DecodeContext&amp; context);
+
 // Decode-worker side of an upload: writes the pixels into a GPU image now when the device
 // allows it (graphics::primitives::scene::prepareUpload), so the frame thread only wraps it.
 graphics::primitives::scene::PixelData prepared(graphics::primitives::scene::PixelData pixels);
@@ -106,6 +112,12 @@ graphics::primitives::scene::PixelData prepared(graphics::primitives::scene::Pix
 Result&lt;graphics::primitives::scene::Texture&gt; uploadTexture(UploadContext&amp; context, graphics::primitives::scene::PixelData&amp;&amp; pixels);</code></pre>
 
 <h2>Worth knowing</h2>
+<p><strong>Cooked textures (<code>.ktx2</code>).</strong> <code>load&lt;Texture&gt;("x.ktx2")</code> reads a file the
+cooker wrote (<a href="ktx2.html">KTX2</a>): block-compressed (BC7, BC5, BC4) or RGBA8, its mips already built.
+The whole file becomes <code>PixelData::bytes</code> and each level an offset into it, so there's no decode and no
+copy; the few hundred bytes of header ride along to the upload and are not counted as GPU memory
+(<code>PixelData::levelBytes</code>). A format the GPU can't sample fails at upload. Loading the cooked file in
+place of its source, by the source's name, comes next (<code>roadmap/cooked-textures-engine.md</code> step 4).</p>
 <ul>
   <li><strong>The GPU write happens on the worker.</strong> <code>decodeImageFile</code> (and the glTF loader's embedded images) end with <code>prepared()</code>, so where the device supports host image copy the texture is already in GPU memory when it reaches <code>uploadTexture</code>, which then only wraps it. See <a href="../gpu/resource_allocator.html"><code>gpu::ResourceAllocator</code></a>.</li>
   <li><strong>Mips are averaged in linear light</strong> for sRGB images. Averaging the stored bytes would darken them: black and white average to 188, not 128.</li>

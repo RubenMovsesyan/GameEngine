@@ -22,6 +22,14 @@ void buildMipChain(graphics::primitives::scene::PixelData& pixels);
 // Decoder for image files. Label: "" or "srgb", or "linear".
 Result<graphics::primitives::scene::PixelData> decodeImageFile(DecodeContext& context);
 
+// A cooked texture, parsed in place (assets::ktx2::parse): the file's bytes become the pixels,
+// each level an offset into them, so nothing is copied or decoded. The format (and so the
+// colour space) is the file's; a label, if any, must still be "srgb" or "linear".
+Result<graphics::primitives::scene::PixelData> decodeKtx2(std::vector<u8>&& file);
+
+// Decoder for .ktx2 files (decodeKtx2).
+Result<graphics::primitives::scene::PixelData> decodeKtx2File(DecodeContext& context);
+
 // Decode-worker side of an upload: writes the pixels into a GPU image now when the device
 // allows it (graphics::primitives::scene::prepareUpload), so the frame thread only wraps it.
 graphics::primitives::scene::PixelData prepared(graphics::primitives::scene::PixelData pixels);

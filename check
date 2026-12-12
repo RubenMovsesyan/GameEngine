@@ -9,8 +9,9 @@
 #                        allocator)
 #   ./check gpu          + render_test (image vs. golden), the game template (60 frames), asset_stress and the apps (each opens,
 #                        cooks one image through the window and quits: cooker), normal and ASan, and
-#                        asset_stress --churn under the Vulkan validation layer (fails on any
-#                        validation or synchronization message: a GPU resource freed too early)
+#                        under the Vulkan validation layer (fails on any validation or
+#                        synchronization message): texture_test's .ktx2 uploads three ways, and
+#                        asset_stress --churn (a GPU resource freed too early)
 #   ./check perf --save  keep the current build as the perf reference (.perf/, not in git):
 #                        run it before a change
 #   ./check perf         benchmark the current build against that reference: asset_stress with
@@ -123,9 +124,10 @@ quick() {
 	run "$ASAN_BIN/config_test"
 	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 "$TSAN_BIN/config_test"
 	step "cooker_test, normal, ASan + UBSan and ThreadSanitizer"
-	run .build/bin/apps/cooker_test
-	run .build-asan/bin/apps/cooker_test
-	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 .build-tsan/bin/apps/cooker_test
+	# --fixtures: the engine's checked-in .ktx2 files are what the cooker writes now, byte for byte.
+	run .build/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
+	run .build-asan/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
+	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 .build-tsan/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
 	game_template
 }
 
@@ -160,6 +162,13 @@ gpu() {
 	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root templates/sandboxes --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
 	run test -s "$cooked_dir/model_test/test_assets/smile.jpg@srgb.ktx2"
 	rm -rf "$cooked_dir"
+	# Cooked textures: the .ktx2 fixtures uploaded and sampled (every mip), under validation, on
+	# each upload path: decode workers, the frame thread, sokol's own allocation.
+	step "texture_test: .ktx2 fixtures, three upload paths (validation layer), and ASan + UBSan"
+	validated_run env GAMEENGINE_VSYNC=0 "$BIN/texture_test"
+	validated_run env GAMEENGINE_VSYNC=0 GAMEENGINE_WORKER_UPLOADS=0 "$BIN/texture_test"
+	validated_run env GAMEENGINE_VSYNC=0 GAMEENGINE_VMA=0 "$BIN/texture_test"
+	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/texture_test"
 	# Evict and reload while drawing: catches GPU memory freed or reused while a frame still uses it.
 	step "asset_stress --churn (validation layer + sync validation)"
 	validated_run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 1 --churn 300

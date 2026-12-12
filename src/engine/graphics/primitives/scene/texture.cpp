@@ -27,7 +27,7 @@ void prepareUpload(PixelData& pixels) {
     }
     pixels.prepared = gpu::prepareImage(imageDesc(pixels));
     if (pixels.prepared) {
-        pixels.prepared_bytes = pixels.bytes.size();
+        pixels.prepared_bytes = pixels.levelBytes();
         pixels.bytes = {};
     }
 }
@@ -74,7 +74,7 @@ std::optional<Texture> Texture::tryCreate(PixelData&& pixels) {
         texture->m_width = pixels.width;
         texture->m_height = pixels.height;
         texture->m_mip_levels = static_cast<u32>(pixels.levels.size());
-        texture->m_byte_size = pixels.byteSize();
+        texture->m_byte_size = pixels.levelBytes();
     }
     return texture;
 }

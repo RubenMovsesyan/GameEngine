@@ -3,17 +3,20 @@
 
 #include <engine/assets/asset_library.hpp>
 #include <engine/assets/job_pool.hpp>
+#include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/gltf.hpp>
 #include <engine/assets/loaders/image.hpp>
 #include <engine/utils/frame_hooks.hpp>
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -968,6 +971,119 @@ void testImages() {
     CHECK(!loaders::decodeImage({}, loaders::ColorSpace::Srgb));
 }
 
+// --- KTX2 ------------------------------------------------------------------------------------
+
+// The checked-in cooked files (fixtures/, written by `cooker_test --update-fixtures`): next to
+// sandbox.yaml, whose path the build bakes in.
+fs::path fixturesDir() {
+    return fs::path(GAMEENGINE_PROJECT).parent_path() / "asset_test" / "fixtures";
+}
+
+std::vector<u8> readBytes(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+void put32(std::vector<u8>& bytes, usize at, u32 value) {
+    std::memcpy(bytes.data() + at, &value, sizeof(value));
+}
+void put64(std::vector<u8>& bytes, usize at, u64 value) {
+    std::memcpy(bytes.data() + at, &value, sizeof(value));
+}
+u32 get32(const std::vector<u8>& bytes, usize at) {
+    u32 value = 0;
+    std::memcpy(&value, bytes.data() + at, sizeof(value));
+    return value;
+}
+u64 get64(const std::vector<u8>& bytes, usize at) {
+    u64 value = 0;
+    std::memcpy(&value, bytes.data() + at, sizeof(value));
+    return value;
+}
+
+// The fixtures read; and every way a file can be broken comes back as an error, never a crash
+// or a read out of bounds (ASan runs this too).
+void testKtx2() {
+    const struct {
+            const char* name;
+            sg_pixel_format format;
+    } fixtures[] = {{"bc7_srgb.ktx2", SG_PIXELFORMAT_BC7_SRGBA}, {"bc5_linear.ktx2", SG_PIXELFORMAT_BC5_RG}, {"rgba8_srgb.ktx2", SG_PIXELFORMAT_SRGB8A8}};
+    for (const auto& fixture : fixtures) {
+        const std::vector<u8> bytes = readBytes(fixturesDir() / fixture.name);
+        CHECK(!bytes.empty());
+        const auto view = ktx2::parse(bytes);
+        CHECK(view.has_value());
+        if (!view) {
+            std::printf("  %s: %s\n", fixture.name, view.error().c_str());
+            continue;
+        }
+        CHECK(view->format.format == fixture.format);
+        CHECK(view->width == 70 && view->height == 45);
+        CHECK(view->levels.size() == 7); // 70x45 ... 1x1
+        CHECK(view->levels.back().width == 1 && view->levels.back().height == 1);
+        CHECK(view->levels[1].width == 35 && view->levels[1].height == 22);
+        CHECK(view->value("KTXwriter") == "GameEngine cooker");
+        const auto pixels = loaders::decodeKtx2(std::vector<u8>(bytes));
+        CHECK(pixels && pixels->levels.size() == 7 && pixels->bytes.size() == bytes.size());
+    }
+
+    const std::vector<u8> good = readBytes(fixturesDir() / "bc7_srgb.ktx2");
+    if (good.size() < 200) {
+        return;
+    }
+    const auto fails = [](const std::vector<u8>& bytes, std::string_view why) {
+        const auto view = ktx2::parse(bytes);
+        if (view) {
+            return false;
+        }
+        if (view.error().find(why) == std::string::npos) {
+            std::printf("  expected an error about `%.*s`, got: %s\n", static_cast<int>(why.size()), why.data(), view.error().c_str());
+            return false;
+        }
+        return true;
+    };
+    // Cut short anywhere: every length, from nothing to one byte short.
+    bool every_cut_fails = true;
+    for (usize length = 0; length < good.size(); ++length) {
+        const std::vector<u8> cut(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length));
+        every_cut_fails = every_cut_fails && !ktx2::parse(cut);
+    }
+    CHECK(every_cut_fails);
+
+    const auto broken = [&](auto&& change) {
+        std::vector<u8> bytes = good;
+        change(bytes);
+        return bytes;
+    };
+    const u32 dfd_offset = get32(good, 48);
+    const u32 kvd_offset = get32(good, 56);
+    const u64 level0 = ktx2::kLevelIndexOffset; // level 0's index entry
+    CHECK(fails(broken([](auto& b) { b[1] = 'k'; }), "identifier"));
+    CHECK(fails(broken([](auto& b) { put32(b, 12, 999); }), "VkFormat 999"));
+    CHECK(fails(broken([](auto& b) { put32(b, 16, 4); }), "typeSize"));
+    CHECK(fails(broken([](auto& b) { put32(b, 24, 0); }), "only 2D"));         // height 0: a 1D texture
+    CHECK(fails(broken([](auto& b) { put32(b, 28, 1); }), "only 2D"));         // depth
+    CHECK(fails(broken([](auto& b) { put32(b, 32, 2); }), "only 2D"));         // layers
+    CHECK(fails(broken([](auto& b) { put32(b, 36, 6); }), "only 2D"));         // a cube
+    CHECK(fails(broken([](auto& b) { put32(b, 40, 0); }), "mip levels"));      // "generate them"
+    CHECK(fails(broken([](auto& b) { put32(b, 40, 8); }), "mip levels"));      // more than the chain
+    CHECK(fails(broken([](auto& b) { put32(b, 44, 2); }), "supercompression")); // Zstd
+    CHECK(fails(broken([](auto& b) { put64(b, 72, 16); }), "global data"));
+    CHECK(fails(broken([&](auto& b) { put64(b, level0 + 8, get64(b, level0 + 8) + 1); }), "level 0"));  // length off by one
+    CHECK(fails(broken([&](auto& b) { put64(b, level0 + 16, get64(b, level0 + 16) - 1); }), "level 0")); // uncompressed length
+    CHECK(fails(broken([&](auto& b) { put64(b, level0, b.size()); }), "out of bounds"));                // offset past the end
+    CHECK(fails(broken([&](auto& b) { put64(b, level0, ~u64{0} - 8); }), "out of bounds"));             // offset + length overflows
+    const u64 level6 = ktx2::kLevelIndexOffset + 6 * ktx2::kLevelIndexEntrySize; // the 1x1 level, stored first
+    CHECK(fails(broken([&](auto& b) { put64(b, level6, get64(b, level6) + 4); }), "aligned"));
+    CHECK(fails(broken([&](auto& b) { put32(b, 52, static_cast<u32>(b.size())); }), "data format descriptor"));
+    CHECK(fails(broken([&](auto& b) { put32(b, dfd_offset, 12); }), "data format descriptor"));
+    CHECK(fails(broken([&](auto& b) { put32(b, 60, static_cast<u32>(b.size())); }), "key/value data"));
+    CHECK(fails(broken([&](auto& b) { put32(b, kvd_offset, 100000); }), "runs past"));
+    CHECK(fails(broken([&](auto& b) { b[kvd_offset + 4] = 0; }), "no key"));
+    CHECK(ktx2::parse(good).has_value()); // and the untouched file still reads
+    CHECK(!loaders::decodeKtx2(broken([](auto& b) { b[1] = 'k'; })));
+}
+
 void testGltf() {
     // One triangle, no normals or uvs, used by two root nodes.
     const std::string buffer = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA=";
@@ -1094,6 +1210,7 @@ int main() {
         {"guard outlives eviction", testGuardOutlivesEviction},
         {"idle", testIdle},
         {"images", testImages},
+        {"ktx2", testKtx2},
         {"gltf", testGltf},
         {"frame hooks", testFrameHooks},
     };

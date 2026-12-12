@@ -1,7 +1,7 @@
 #pragma once
 
 // KTX 2.0 (Khronos texture container) definitions: the file layout and the pixel formats the
-// engine reads and the cooker (src/apps/cooker) writes. Definitions only -- no reader yet. They
+// engine reads (parse(), below) and the cooker writes (src/libs/cook/ktx2_writer.hpp). They
 // live in the engine because the engine is what loads cooked textures at run time; the cooker
 // writes against the same definitions so the two can't drift. See docs/assets/ktx2.html.
 //
@@ -13,9 +13,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <expected>
 #include <numeric>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace assets::ktx2 {
 
@@ -133,5 +138,33 @@ constexpr u64 levelByteSize(const FormatInfo& info, u32 width, u32 height) {
 constexpr u64 levelAlignment(const FormatInfo& info) {
     return std::lcm(u64{info.block_bytes}, u64{4});
 }
+
+// --- Reading ---------------------------------------------------------------------------------
+
+// A parsed .ktx2 file: where everything is in the bytes it was parsed from. Holds no pixels.
+struct View {
+        struct Level {
+                u64 offset = 0; // from the start of the file
+                u64 size = 0;
+                u32 width = 0;
+                u32 height = 0;
+        };
+        FormatInfo format{};
+        u32 width = 0;
+        u32 height = 0;
+        std::vector<Level> levels; // levels[0] is full size
+        // The key/value data, in file order (sorted by key); values without their trailing NUL.
+        std::vector<std::pair<std::string, std::string>> metadata;
+
+        // The value of `key`, if the file has it.
+        std::optional<std::string_view> value(std::string_view key) const;
+};
+
+// Checks a whole .ktx2 file against what the engine can load -- the files the cooker writes:
+// a format from kFormats; 2D only (no depth, layers or faces); 1 to SG_MAX_MIPMAPS levels, no
+// more than the full chain; no supercompression; every level in bounds, aligned, and exactly
+// levelByteSize() long; the DFD and key/value ranges in bounds and well formed. Anything else
+// is an error, in words. Never throws, never reads outside `bytes`. Any thread.
+std::expected<View, std::string> parse(std::span<const u8> bytes);
 
 } // namespace assets::ktx2

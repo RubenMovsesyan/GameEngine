@@ -23,7 +23,7 @@ struct Sandboxes {
 
         // What this project may use (tools/check_deps.py reads these two lists; keep them literal).
         static constexpr std::array<std::string_view, 2> nodes = {"engine", "libs/testing"};
-        static constexpr std::array<std::string_view, 4> externals = {"sokol", "imgui", "devtools", "stb"};
+        static constexpr std::array<std::string_view, 5> externals = {"sokol", "sokol/util", "imgui", "devtools", "stb"}; // sokol/util: texture_test's ImGui images
 
         struct Options {
                 // The engine (build.component<GameEngine>) and every library (gameengine::libraries()).
@@ -52,7 +52,7 @@ struct Sandboxes {
             // One binary per sandbox: the engine + that sandbox's own entry point. Each entry
             // file is named after its directory (not a shared "main.cpp"): buildcpp's
             // dependency map is keyed by file stem.
-            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress", "config_test"};
+            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress", "config_test", "texture_test"};
             if (!gameengine::GameEngine::metal) {
                 names.insert(names.end(), {"recorder_test", "render_test"}); // render_test captures through Recorder
             }

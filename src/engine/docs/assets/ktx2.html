@@ -75,15 +75,17 @@
 <main>
 
 <h1><code>assets::ktx2</code></h1>
-<p class="lede">The KTX 2.0 file layout and the pixel formats cooked textures use. Definitions only, shared by the
-engine (which will read cooked textures) and the cooker app (which writes them). No reader yet.</p>
+<p class="lede">The KTX 2.0 file layout and the pixel formats cooked textures use, and the engine's reader,
+<code>ktx2::parse</code>. Shared by the engine (which reads cooked textures) and
+<a href="../../../libs/cook/docs/index.html">libs/cook</a> (which writes them).</p>
 
 <h2>Why it lives in the engine</h2>
 <p>
   Cooked textures are produced by <code>src/apps/cooker</code> and consumed by the game at run time. The
   dependency rule says the engine depends on no app, so anything both sides need &mdash; the format &mdash; belongs
-  here, and the cooker uses it. The writer (<code>cooker::cook::encodeKtx2</code>) is cooker code; the reader, when
-  it comes, is an engine loader. Both build on these definitions, so they can't disagree about the layout.
+  here, and the cooker uses it. The writer (<code>cook::encodeKtx2</code>) is in libs/cook; the reader is here,
+  and the <a href="image.html"><code>.ktx2</code> decoder</a> uses it. Both build on these definitions, so they can't
+  disagree about the layout, and <code>cooker_test</code> proves it: every format, written and read back.
 </p>
 
 <h2>The file</h2>
@@ -122,7 +124,33 @@ engine (which will read cooked textures) and the cooker app (which writes them).
   <code>levelAlignment</code> (lcm(block bytes, 4)) give each level's size and placement.
 </p>
 
-<footer>Source: <code>src/engine/assets/ktx2.hpp</code>. Spec: KTX 2.0 (Khronos registry).</footer>
+<h2 id="reading">Reading</h2>
+<pre><code>struct View {
+        struct Level { u64 offset, size; u32 width, height; };
+        FormatInfo format;
+        u32 width, height;
+        std::vector&lt;Level&gt; levels;   // levels[0] is full size
+        std::vector&lt;std::pair&lt;std::string, std::string&gt;&gt; metadata;
+        std::optional&lt;std::string_view&gt; value(std::string_view key) const;
+};
+std::expected&lt;View, std::string&gt; parse(std::span&lt;const u8&gt; bytes);</code></pre>
+<p><code>parse</code> accepts exactly what the engine can load &mdash; the files the cooker writes &mdash; and
+says in words what's wrong with anything else:</p>
+<ul>
+  <li>the identifier; a VkFormat from <code>kFormats</code>, with typeSize 1;</li>
+  <li>2D only: a height, no depth, no layers, one face;</li>
+  <li>1 to <code>SG_MAX_MIPMAPS</code> levels, no more than the full chain (0, "generate the mips", is refused);</li>
+  <li>no supercompression, and no supercompression data;</li>
+  <li>each level in bounds (overflow-safe), after the level index, aligned to <code>levelAlignment</code>, and
+    exactly <code>levelByteSize</code> long, compressed and uncompressed;</li>
+  <li>the DFD in bounds, its own size agreeing with the header's; the key/value entries in bounds, each a key, a
+    NUL, a value.</li>
+</ul>
+<p>It never throws and never reads outside the span. <code>asset_test</code> cuts a fixture short at every length
+and breaks each field in turn, and runs under ASan. The <code>View</code> holds positions, not pixels: the
+<a href="image.html"><code>.ktx2</code> decoder</a> keeps the file's own buffer as the texture's bytes.</p>
+
+<footer>Source: <code>src/engine/assets/ktx2.hpp</code>, <code>src/engine/assets/ktx2.cpp</code>. Spec: KTX 2.0 (Khronos registry).</footer>
 </main>
 </div>
 </body>

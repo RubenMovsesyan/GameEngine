@@ -27,6 +27,15 @@ struct PixelData {
     usize prepared_bytes = 0;
 
     usize byteSize() const { return bytes.size(); } // CPU memory still waiting to upload
+    // What the GPU image will hold: the levels alone. Less than bytes.size() when `bytes` is a
+    // whole cooked file, header and metadata included.
+    usize levelBytes() const {
+        usize total = 0;
+        for (const Level& level : levels) {
+            total += level.size;
+        }
+        return total;
+    }
 };
 
 // Any thread (a decode worker): creates the GPU image and writes the pixels into it now, so

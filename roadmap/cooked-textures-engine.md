@@ -101,6 +101,10 @@ Each step builds, passes `./check gpu`, and is one commit.
     length off by one, an offset past the end, and Zstd. Each must come back as an error,
     never a crash.
 
+*Done 2026-12-11.* `assets::ktx2::parse` and `View` (`assets/ktx2.cpp`), as planned. The
+tests: `cooker_test` reads every format back at both sizes (`testKtx2Read`); `asset_test`
+cuts the BC7 fixture at every length and breaks 21 fields, one at a time.
+
 ### 2. A `.ktx2` decoder and its upload
 
 - `decodeKtx2File(DecodeContext&)` in `loaders/image.cpp`: parse, then build `PixelData` with
@@ -117,6 +121,17 @@ Each step builds, passes `./check gpu`, and is one commit.
   bytes differ, so a writer change can't leave the fixtures behind unnoticed.
 - **`./check gpu`:** a sandbox run loads the fixtures under the validation layer three ways:
   worker uploads, `GAMEENGINE_WORKER_UPLOADS=0`, and `GAMEENGINE_VMA=0`.
+
+*Done 2026-12-11.*
+- `decodeKtx2` / `decodeKtx2File` (`loaders/image.cpp`), registered for `.ktx2`.
+- The upload path needed one change: a texture's GPU size is now `PixelData::levelBytes()`,
+  the levels alone, so a cooked file's header isn't counted against the memory budget.
+- Fixtures: `templates/sandboxes/asset_test/fixtures/` (BC7 sRGB, BC5, RGBA8 sRGB; 70x45, 27 KB
+  in all). `cooker_test --fixtures <dir>` compares, `--update-fixtures <dir>` writes; `./check`
+  passes the directory, so no node reads another's files by a path it knows.
+- The GPU run is a new sandbox, `texture_test`: it loads the fixtures, uploads them and draws
+  each full size and minified (every mip sampled) through ImGui, under the validation layer on
+  the three upload paths, plus an ASan run. Step 5's benchmark can grow out of it.
 
 ### 3. Shared naming and staleness (`assets/cooked.hpp`)
 

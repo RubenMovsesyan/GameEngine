@@ -84,6 +84,13 @@ window and command line.</p>
     DFD (model, transfer function, block shape), sorted metadata, levels smallest first, aligned, ending at the end of
     the file, bytes equal to the encoder's. Six formats and sizes, plus single-level files; the writer rejects wrong
     level sizes, too many levels, reserved or duplicate keys, unknown formats.</li>
+  <li><strong>Read by the engine:</strong> every format the engine loads (BC7 and RGBA8 in both colour spaces, BC5,
+    BC4), at 256&sup2; and 70&times;45, parsed with <code>assets::ktx2::parse</code> and decoded with the engine's
+    <code>.ktx2</code> decoder: the same levels, byte for byte, and the same metadata.</li>
+  <li><strong>The engine's fixtures</strong> (<code>--fixtures templates/sandboxes/asset_test/fixtures</code>, as
+    <code>./check</code> runs it): the checked-in <code>.ktx2</code> files the engine's tests load are exactly what
+    the cooker writes now. A writer change that alters them fails here until they are rewritten
+    (<code>--update-fixtures &lt;dir&gt;</code>).</li>
   <li><strong>Files:</strong> <code>cookFile</code> on generated TGAs, a corrupt PNG and a missing file;
     <code>cookDirectory</code> on 4 and on 1 thread gives the same files with the same bytes, skips hidden
     directories, and fails the corrupt file alone. Cooked next to the sources

@@ -1,4 +1,5 @@
 #include <engine/assets/loaders/image.hpp>
+#include <engine/assets/ktx2.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
@@ -8,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace assets::loaders {
 
@@ -124,6 +126,29 @@ Result<PixelData> decodeImageFile(DecodeContext& context) {
         return std::unexpected("unknown image label \"" + context.label() + "\" (srgb, linear)");
     }
     return context.readFile(context.file()).and_then([space](const std::vector<u8>& bytes) { return decodeImage(bytes, space); }).transform(prepared);
+}
+
+Result<PixelData> decodeKtx2(std::vector<u8>&& file) {
+    auto view = ktx2::parse(file);
+    if (!view) {
+        return std::unexpected(view.error());
+    }
+    PixelData pixels;
+    pixels.format = view->format.format;
+    pixels.width = view->width;
+    pixels.height = view->height;
+    for (const ktx2::View::Level& level : view->levels) {
+        pixels.levels.push_back({static_cast<usize>(level.offset), static_cast<usize>(level.size)});
+    }
+    pixels.bytes = std::move(file); // the header comes along: a few hundred bytes
+    return pixels;
+}
+
+Result<PixelData> decodeKtx2File(DecodeContext& context) {
+    if (!context.label().empty() && context.label() != "srgb" && context.label() != "linear") {
+        return std::unexpected("unknown image label \"" + context.label() + "\" (srgb, linear)");
+    }
+    return context.readFile(context.file()).and_then([](std::vector<u8>&& bytes) { return decodeKtx2(std::move(bytes)); }).transform(prepared);
 }
 
 PixelData prepared(PixelData pixels) {

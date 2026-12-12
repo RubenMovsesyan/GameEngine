@@ -1,10 +1,16 @@
 #define RLOG_IMPLEMENTATION
 #include <rlog.h>
 
-// Headless checks of the cooker's cook/ (no window, no GPU): each encoder's output decoded back
-// and measured, the KTX2 files' layout byte by byte, and cooking files and directories.
+// Headless checks of libs/cook (no window, no GPU): each encoder's output decoded back and
+// measured, the KTX2 files' layout byte by byte and read back by the engine's parser, and
+// cooking files and directories.
 //
-//   ./run cooker_test     exits non-zero if anything fails (./check runs it, also under ASan and TSan)
+//   ./run cooker_test                          exits non-zero if anything fails (./check runs it,
+//                                              also under ASan and TSan)
+//   ./run cooker_test --fixtures <dir>         also: the engine's checked-in .ktx2 fixtures
+//                                              (templates/sandboxes/asset_test/fixtures) are what
+//                                              the cooker writes today, byte for byte
+//   ./run cooker_test --update-fixtures <dir>  write them
 
 #include <libs/cook/cook.hpp>
 #include <libs/cook/decode.hpp>
@@ -21,12 +27,13 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace {
 
 namespace ktx2 = assets::ktx2;
-namespace cook = cook;
 using assets::loaders::ColorSpace;
 using cook::CookSettings;
 using cook::TextureFormat;
@@ -335,6 +342,105 @@ std::vector<u8> readAll(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
+// Every format the engine loads, in both colour spaces where it has them, at a block-aligned
+// size and an odd one: written by the cooker, read by the engine (assets::ktx2::parse and the
+// .ktx2 decoder), level by level the same bytes.
+void testKtx2Read() {
+    struct Case {
+            cook::TextureFormat format;
+            ColorSpace space;
+    };
+    const Case cases[] = {
+        {cook::TextureFormat::BC7, ColorSpace::Srgb},   {cook::TextureFormat::BC7, ColorSpace::Linear},
+        {cook::TextureFormat::RGBA8, ColorSpace::Srgb}, {cook::TextureFormat::RGBA8, ColorSpace::Linear},
+        {cook::TextureFormat::BC5, ColorSpace::Linear}, {cook::TextureFormat::BC4, ColorSpace::Linear},
+    };
+    for (const Case& test : cases) {
+        for (const auto& [width, height] : {std::pair<u32, u32>{256, 256}, std::pair<u32, u32>{70, 45}}) {
+            const auto texture = cook::cookPixels(testImage(width, height, test.space, 3), {.format = test.format, .quality = cook::CookQuality::Fast, .color_space = test.space});
+            CHECK(texture.has_value());
+            if (!texture) {
+                continue;
+            }
+            const auto file = cook::encodeKtx2(*texture);
+            CHECK(file.has_value());
+            if (!file) {
+                continue;
+            }
+            const auto view = ktx2::parse(*file);
+            CHECK(view.has_value());
+            if (!view) {
+                std::printf("  parse: %s\n", view.error().c_str());
+                continue;
+            }
+            CHECK(view->format.format == texture->format);
+            CHECK(view->width == width && view->height == height);
+            CHECK(view->levels.size() == texture->levels.size());
+            for (usize i = 0; i < std::min(view->levels.size(), texture->levels.size()); ++i) {
+                const auto& level = view->levels[i];
+                CHECK(level.width == ktx2::levelExtent(width, static_cast<u32>(i)) && level.height == ktx2::levelExtent(height, static_cast<u32>(i)));
+                CHECK(level.size == texture->levels[i].size());
+                CHECK(std::memcmp(file->data() + level.offset, texture->levels[i].data(), texture->levels[i].size()) == 0);
+            }
+            CHECK(view->metadata.size() == texture->metadata.size() + 1); // + KTXwriter
+            for (const auto& [key, value] : texture->metadata) {
+                CHECK(view->value(key) == value);
+            }
+            CHECK(view->value("KTXwriter") == "GameEngine cooker");
+            CHECK(!view->value("missing"));
+
+            // The engine's decoder: the file itself becomes the pixels; no level is copied.
+            const auto pixels = assets::loaders::decodeKtx2(std::vector<u8>(*file));
+            CHECK(pixels.has_value());
+            if (pixels) {
+                CHECK(pixels->format == texture->format && pixels->width == width && pixels->height == height);
+                CHECK(pixels->bytes.size() == file->size());
+                CHECK(pixels->levels.size() == texture->levels.size());
+                for (usize i = 0; i < std::min(pixels->levels.size(), texture->levels.size()); ++i) {
+                    CHECK(pixels->levels[i].size == texture->levels[i].size());
+                    CHECK(std::memcmp(pixels->bytes.data() + pixels->levels[i].offset, texture->levels[i].data(), texture->levels[i].size()) == 0);
+                }
+            }
+        }
+    }
+}
+
+// The engine's .ktx2 fixtures (templates/sandboxes/asset_test/fixtures/): small cooked files the
+// engine's tests load, checked in because the engine can't run the cooker. Each is a 70x45
+// testImage cooked at fast quality (odd sizes: partial edge blocks, a 7-level chain to 1x1).
+// `update`: write them; otherwise they must match what the cooker writes now, byte for byte.
+void testFixtures(const std::filesystem::path& dir, bool update) {
+    struct Fixture {
+            const char* name;
+            cook::TextureFormat format;
+            ColorSpace space;
+    };
+    const Fixture fixtures[] = {
+        {"bc7_srgb.ktx2", cook::TextureFormat::BC7, ColorSpace::Srgb},
+        {"bc5_linear.ktx2", cook::TextureFormat::BC5, ColorSpace::Linear},
+        {"rgba8_srgb.ktx2", cook::TextureFormat::RGBA8, ColorSpace::Srgb},
+    };
+    for (const Fixture& fixture : fixtures) {
+        const auto texture = cook::cookPixels(testImage(70, 45, fixture.space, 5), {.format = fixture.format, .quality = cook::CookQuality::Fast, .color_space = fixture.space});
+        CHECK(texture.has_value());
+        if (!texture) {
+            continue;
+        }
+        const std::filesystem::path path = dir / fixture.name;
+        if (update) {
+            CHECK(cook::writeKtx2(*texture, path).has_value());
+            std::printf("  wrote %s\n", path.string().c_str());
+            continue;
+        }
+        const auto file = cook::encodeKtx2(*texture);
+        const bool same = file && readAll(path) == *file;
+        CHECK(same);
+        if (!same) {
+            std::printf("  %s isn't what the cooker writes now: cooker_test --update-fixtures %s\n", path.string().c_str(), dir.string().c_str());
+        }
+    }
+}
+
 void testCookFiles(const std::filesystem::path& dir) {
     const std::filesystem::path root = dir / "res";
     std::filesystem::create_directories(root / "nested");
@@ -422,8 +528,17 @@ void testCookFiles(const std::filesystem::path& dir) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     initLog(1024 * 1024);
+    std::optional<std::filesystem::path> fixtures;
+    bool update_fixtures = false;
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string_view flag = argv[i];
+        if (flag == "--fixtures" || flag == "--update-fixtures") {
+            fixtures = argv[i + 1];
+            update_fixtures = flag == "--update-fixtures";
+        }
+    }
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("cooker_test_" + std::to_string(getpid()));
     std::filesystem::remove_all(dir);
 
@@ -435,6 +550,11 @@ int main() {
     std::printf("cooker_test: KTX2 layout\n");
     testKtx2Layout();
     testKtx2Rejects();
+    testKtx2Read();
+    if (fixtures) {
+        std::printf("cooker_test: fixtures in %s\n", fixtures->string().c_str());
+        testFixtures(*fixtures, update_fixtures);
+    }
     std::printf("cooker_test: files\n");
     testCookFiles(dir);
 

@@ -1,6 +1,7 @@
 #include <libs/cook/cook.hpp>
 #include <libs/cook/encoder.hpp>
 
+#include <engine/assets/cooked.hpp>
 #include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/image.hpp>
 
@@ -22,20 +23,6 @@ namespace cook {
 namespace {
 
 using graphics::primitives::scene::PixelData;
-
-u64 fnv1a64(std::span<const u8> bytes) {
-    u64 hash = 0xcbf29ce484222325ull;
-    for (const u8 byte : bytes) {
-        hash = (hash ^ byte) * 0x100000001b3ull;
-    }
-    return hash;
-}
-
-std::string hex(u64 value) {
-    char text[17];
-    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(value));
-    return text;
-}
 
 std::expected<std::vector<u8>, std::string> readFile(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -137,12 +124,9 @@ std::expected<CookedTexture, std::string> cookSource(const std::filesystem::path
     if (!texture) {
         return std::unexpected(texture.error());
     }
-    texture->metadata.insert(texture->metadata.end(), {
-                                                          {"gameengine.source", source.generic_string()},
-                                                          {"gameengine.source.size", std::to_string(bytes->size())},
-                                                          {"gameengine.source.mtime", std::to_string(modified.time_since_epoch().count())},
-                                                          {"gameengine.source.fnv1a64", hex(fnv1a64(*bytes))},
-                                                      });
+    for (auto& entry : assets::cooked::sourceMetadata(source, *bytes, modified)) { // what checkSource() compares
+        texture->metadata.push_back(std::move(entry));
+    }
     return CookedTexture{std::move(*pixels), std::move(*texture), bytes->size()};
 }
 

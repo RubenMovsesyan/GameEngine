@@ -4,6 +4,7 @@
 #include <engine/assets/loaders/image.hpp>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace assets::loaders {
@@ -41,7 +42,12 @@ MeshData unitCube() {
 } // namespace
 
 void registerDefaultLoaders(AssetLibrary& library) {
-    library.setDecoder<Texture, PixelData>({".png", ".jpg", ".jpeg", ".tga", ".bmp"}, decodeImageFile);
+    // AssetMode::Cooked: an image's cooked file, where there is a good one, in its place.
+    std::shared_ptr<const CookedLookup> cooked;
+    if (library.mode() == AssetMode::Cooked) {
+        cooked = std::make_shared<const CookedLookup>(CookedLookup::query(library.names()));
+    }
+    library.setDecoder<Texture, PixelData>({".png", ".jpg", ".jpeg", ".tga", ".bmp"}, [cooked](DecodeContext& context) { return decodeImageFile(context, cooked.get()); });
     library.setDecoder<Texture, PixelData>({".ktx2"}, decodeKtx2File); // a cooked texture, loaded by its own path
     library.setUploader<Texture, PixelData>(uploadTexture);
     library.setUploader<StandardMesh, MeshData>(uploadMesh);

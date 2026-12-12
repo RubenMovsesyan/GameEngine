@@ -36,5 +36,7 @@ run               build, then run: ./run [--profile <name>] [--set key.path=valu
 - **Assets are loaded by name**, relative to `assets.source`, never by a path built from the
   working directory: `project.yaml`'s `assets:` section says where names point and where
   cooked files go (src/engine/docs/assets/asset_names.html).
-- Later roadmap steps add to it (cooking, packaging): keep it a
+- **Cooked mode:** `--profile cooked` sets `assets.mode: cooked`; `./check gpu` cooks the
+  assets into a temporary directory and runs the game that way under validation.
+- Later roadmap steps add to it (packaging): keep it a
   game, not a test.

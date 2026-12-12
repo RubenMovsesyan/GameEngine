@@ -1,4 +1,5 @@
 #include <engine/assets/loaders/image.hpp>
+#include <engine/assets/cooked.hpp>
 #include <engine/assets/ktx2.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -8,7 +9,13 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <atomic>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <vector>
 
 namespace assets::loaders {
@@ -118,12 +125,102 @@ Result<PixelData> decodeImage(std::span<const u8> encoded, ColorSpace space) {
     return pixels;
 }
 
-Result<PixelData> decodeImageFile(DecodeContext& context) {
+namespace {
+
+struct Counters {
+        std::atomic<u64> cooked{0}, missing{0}, stale{0}, unusable{0};
+};
+Counters g_counters;
+
+// Logs `message` about `file` once per process (a stale file would otherwise warn on every load).
+void warnOnce(const std::filesystem::path& file, const std::string& message) {
+    static std::mutex mutex;
+    static std::set<std::filesystem::path> warned;
+    const std::scoped_lock lock(mutex);
+    if (warned.insert(file).second) {
+        RLOG(LL_WARN, "assets: %s", message.c_str());
+    }
+}
+
+// The cooked file standing in for context.file() in `space`, as pixels; nullopt to load the
+// source instead (the reason counted, and logged where it matters).
+std::optional<PixelData> lookUpCooked(DecodeContext& context, const CookedLookup& lookup, ColorSpace space) {
+    const std::filesystem::path& source = context.file();
+    const auto path = lookup.names.cooked(source, space == ColorSpace::Srgb ? "srgb" : "linear");
+    if (!path) { // outside the source root: nothing is cooked for it
+        g_counters.missing++;
+        return std::nullopt;
+    }
+    context.watch(*path); // a recook, or a first cook, reloads the texture
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(*path, error)) {
+        g_counters.missing++;
+        RLOG(LL_DEBUG, "assets: %s: not cooked (%s), the source", source.string().c_str(), path->string().c_str());
+        return std::nullopt;
+    }
+    std::ifstream in(*path, std::ios::binary);
+    std::vector<u8> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const auto view = ktx2::parse(bytes);
+    if (!view) {
+        g_counters.unusable++;
+        warnOnce(*path, path->string() + " can't be used, loading " + source.string() + ": " + view.error());
+        return std::nullopt;
+    }
+    if (view->format.srgb != (space == ColorSpace::Srgb)) {
+        g_counters.unusable++;
+        warnOnce(*path, path->string() + " is " + std::string(view->format.name) + ", the wrong colour space: loading " + source.string());
+        return std::nullopt;
+    }
+    const auto index = static_cast<usize>(std::ranges::find(ktx2::kFormats, view->format.vk_format, &ktx2::FormatInfo::vk_format) - ktx2::kFormats.begin());
+    if (!lookup.sampleable[index]) {
+        g_counters.unusable++;
+        warnOnce(*path, path->string() + ": this GPU can't sample " + std::string(view->format.name) + ", loading " + source.string());
+        return std::nullopt;
+    }
+    context.watch(source); // stale or not, an edit to the source means another look
+    const cooked::SourceCheck check = cooked::checkSource(*view, source);
+    if (check.freshness == cooked::Freshness::Stale) {
+        g_counters.stale++;
+        warnOnce(*path, path->string() + " is stale (" + check.reason + "): loading " + source.string() + " until it is cooked again");
+        return std::nullopt;
+    }
+    g_counters.cooked++;
+    RLOG(LL_DEBUG, "assets: %s: cooked, %s", source.string().c_str(), path->string().c_str());
+    return decodeKtx2(std::move(bytes)).value_or(PixelData{}); // parsed above: can't fail
+}
+
+} // namespace
+
+CookedLookup CookedLookup::query(const AssetNames& names) {
+    CookedLookup lookup{.names = names};
+    for (usize i = 0; i < ktx2::kFormats.size(); ++i) {
+        lookup.sampleable[i] = sg_isvalid() && sg_query_pixelformat(ktx2::kFormats[i].format).sample;
+    }
+    return lookup;
+}
+
+CookedStats cookedStats() {
+    return {g_counters.cooked.load(), g_counters.missing.load(), g_counters.stale.load(), g_counters.unusable.load()};
+}
+
+void resetCookedStats() {
+    g_counters.cooked = 0;
+    g_counters.missing = 0;
+    g_counters.stale = 0;
+    g_counters.unusable = 0;
+}
+
+Result<PixelData> decodeImageFile(DecodeContext& context, const CookedLookup* cooked) {
     ColorSpace space = ColorSpace::Srgb;
     if (context.label() == "linear") {
         space = ColorSpace::Linear;
     } else if (!context.label().empty() && context.label() != "srgb") {
         return std::unexpected("unknown image label \"" + context.label() + "\" (srgb, linear)");
+    }
+    if (cooked != nullptr) {
+        if (auto pixels = lookUpCooked(context, *cooked, space)) {
+            return prepared(std::move(*pixels));
+        }
     }
     return context.readFile(context.file()).and_then([space](const std::vector<u8>& bytes) { return decodeImage(bytes, space); }).transform(prepared);
 }

@@ -42,7 +42,9 @@ names</a>), and exits with 1 if that fails. It is small on purpose. Each later r
 ./run                              # build, then run
 ./run --profile fast               # the fast profile over project.yaml
 ./run --set game.fade_seconds=5    # one key
-./run --check-config               # read every section, check game.logo's file exists, no window</code></pre>
+./run --check-config               # read every section, check game.logo's file exists, no window
+../../run cooker --cook --project project.yaml   # cook assets/ into .cooked/
+./run --profile cooked             # load the cooked textures where they're fresh</code></pre>
 
 <h2 id="files">The files</h2>
 <table>

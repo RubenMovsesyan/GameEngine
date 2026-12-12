@@ -24,6 +24,7 @@ std::expected<LibraryConfig, std::string> libraryConfig(const engine::Assets& se
     }
     LibraryConfig out;
     out.names = std::move(*names);
+    out.mode = section.mode == engine::AssetMode::cooked ? AssetMode::Cooked : AssetMode::Source;
     out.threading = section.threading == engine::AssetThreading::own_thread ? Threading::OwnThread : Threading::FrameThread;
     out.worker_threads = section.worker_threads;
     out.upload_ms = section.upload_ms;
@@ -166,7 +167,7 @@ void Scope::wait() {
 // --- Construction, lookup --------------------------------------------------------------------
 
 AssetLibrary::AssetLibrary(LibraryConfig config)
-    : m_config(config), m_names(config.names), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
+    : m_config(config), m_names(config.names), m_mode(config.mode), m_inbox(std::make_shared<Inbox>()), m_anchor(std::make_shared<detail::Anchor>(this)), m_root(m_anchor),
       m_pool(std::make_unique<JobPool>(pickWorkerCount(config.worker_threads))) {
     if (m_config.threading == Threading::OwnThread) {
         m_thread = std::thread([this] { threadLoop(); });
@@ -226,6 +227,7 @@ void AssetLibrary::setConfig(const LibraryConfig& config) {
     m_config.threading = fixed.threading;
     m_config.worker_threads = fixed.worker_threads;
     m_config.names = fixed.names;
+    m_config.mode = fixed.mode;
     m_evict_dirty = true; // the budget may have shrunk
     if (m_thread.joinable()) { // and hot reload may have been switched on
         std::lock_guard inbox(m_inbox->mutex);

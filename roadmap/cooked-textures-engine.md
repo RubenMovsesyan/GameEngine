@@ -142,6 +142,10 @@ cuts the BC7 fixture at every length and breaks 21 fields, one at a time.
 - The cooker drops its own copies and uses these. The cooked files don't change, and
   `cooker_test` shows that.
 
+*Done 2026-12-11.* `assets/cooked.hpp`: the key names, `fnv1a64`/`hex64`, `sourceMetadata`
+(libs/cook writes through it) and `checkSource`. Naming was already step 4 of
+project-config.md (`AssetNames::cooked`), so there's no `cookedPath` here.
+
 ### 4. The lookup in the image decoder
 
 - `registerDefaultLoaders(library, {.cooked = {...}})` takes a new
@@ -161,6 +165,17 @@ cuts the BC7 fixture at every length and breaks 21 fields, one at a time.
 - **A/B switch:**
   - `GAMEENGINE_COOKED=0` turns the lookup off without rebuilding.
   - `model_test` and `asset_stress` take `--cooked <dir>`.
+
+*Done 2026-12-11*, with the project file in place of the options and switches:
+- `assets.mode: source | cooked` (`AssetMode`, in `LibraryConfig`, fixed at construction)
+  replaces `CookedTextures{enabled}`; `registerDefaultLoaders(library)` builds a
+  `CookedLookup` from `library.names()` when the mode is cooked. The root and layout come from
+  `assets.source` / `assets.cooked`.
+- No `GAMEENGINE_COOKED` or `--cooked <dir>`: `--set assets.mode=cooked` and
+  `--set assets.cooked.dir=<dir>` do both on any program that reads the project.
+- Tallies: `loaders::cookedStats()` (cooked, missing, stale, unusable).
+- Tests: asset_test's `cooked lookup` (each case, headless); `./check gpu` cooks the game
+  template and runs it with `--profile cooked` under validation, and checks the debug line.
 
 ### 5. Measure: `templates/sandboxes/texture_load`
 
@@ -186,6 +201,20 @@ cuts the BC7 fixture at every length and breaks 21 fields, one at a time.
   - The memory budget counts `Texture::byteSize`, so 4× as many textures fit in it.
 - **`render_test`:** run once with cooked textures. Expect a PSNR close to the golden, not
   bit-exact. It's a report, not a new golden.
+
+*Done 2026-12-11.* Measured on the desktop, 42 textures (1k-4k JPEG/PNG), cooked BC7 at
+fast quality, page cache warm:
+
+| mode   | wall   | CPU     | in update() | read   | GPU     |
+|--------|--------|---------|-------------|--------|---------|
+| source | 333 ms | 2479 ms | 50 ms       | 151 MB | 1141 MB |
+| cooked |  85 ms |  631 ms |  6 ms       | 285 MB |  285 MB |
+
+3.9x faster, 4x less GPU memory, as expected; cooked reads more (BC7 is bigger on disk than
+JPEG; Zstd is the answer to that). Not done: wiring texture_load into `./check perf` (it needs
+`test_assets/`, which a fresh clone lacks), and the render_test run with cooked textures (its
+models are generated into a temporary directory the cooker never sees; texture_test and the
+game template cover the cooked GPU path instead).
 
 ### 6. Docs and roadmap
 

@@ -46,7 +46,7 @@ class AssetNames {
         // An error (the pattern's mistake, in words) if the layout's cooked_name is unusable.
         static std::expected<AssetNames, std::string> make(Layout layout);
         // The project file's assets: section; relative directories are relative to root, the
-        // project file's directory.
+        // project file's directory. Both come out absolute.
         static std::expected<AssetNames, std::string> fromSection(const engine::Assets& section, const std::filesystem::path& root);
 
         const Layout& layout() const { return layout_; }

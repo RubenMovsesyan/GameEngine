@@ -62,6 +62,14 @@ inline constexpr i32 High = 1000;
 
 // Where the library's bookkeeping runs: collecting finished decodes, choosing what to evict,
 // checking files for hot reload. GPU uploads and frees stay on the frame thread either way.
+// Which file a name loads (the project file's assets.mode).
+enum class AssetMode : u8 {
+    Source, // the source file, always
+    // The cooked file (names.cooked()) when it exists, the GPU can sample it and it is fresh;
+    // otherwise the source. The loaders that know cooked files do the lookup (the image loader).
+    Cooked,
+};
+
 enum class Threading : u8 {
     // All of it inside update(). No extra thread: for games with few assets, where a second
     // thread would only wake up to find nothing to do.
@@ -71,11 +79,12 @@ enum class Threading : u8 {
     OwnThread,
 };
 
-// Fixed at construction: threading, worker_threads, names. The rest can change with setConfig().
+// Fixed at construction: threading, worker_threads, names, mode. The rest can change with setConfig().
 struct LibraryConfig {
         // What a name means on disk: load("textures/wood.png") reads names.source(it). The
         // default: relative to the working directory, as a plain path.
         AssetNames names;
+        AssetMode mode = AssetMode::Source;
         Threading threading = Threading::FrameThread;
         u32 worker_threads = 0; // 0 = pick from the core count
         // Per-update() upload allowance. At least one upload always runs. Unset: 0.5 ms while the
@@ -474,6 +483,8 @@ class AssetLibrary {
 
         // How this library names files (LibraryConfig::names; fixed at construction).
         const AssetNames& names() const { return m_names; }
+        // LibraryConfig::mode, fixed at construction.
+        AssetMode mode() const { return m_mode; }
         // The canonical file a name loads: names().source(name), made absolute and canonical.
         std::filesystem::path resolve(const std::filesystem::path& name) const { return canonical(m_names.source(name)); }
 
@@ -642,6 +653,7 @@ class AssetLibrary {
         mutable std::mutex m_mutex; // everything below that is not atomic
         LibraryConfig m_config;
         const AssetNames m_names; // m_config.names, never written again: read without the lock
+        const AssetMode m_mode;
         std::unordered_map<std::type_index, TypeInfo> m_types;
         SlotTable m_slots;
         std::vector<u32> m_free;

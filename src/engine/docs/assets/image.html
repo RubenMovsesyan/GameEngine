@@ -116,8 +116,11 @@ Result&lt;graphics::primitives::scene::Texture&gt; uploadTexture(UploadContext&a
 cooker wrote (<a href="ktx2.html">KTX2</a>): block-compressed (BC7, BC5, BC4) or RGBA8, its mips already built.
 The whole file becomes <code>PixelData::bytes</code> and each level an offset into it, so there's no decode and no
 copy; the few hundred bytes of header ride along to the upload and are not counted as GPU memory
-(<code>PixelData::levelBytes</code>). A format the GPU can't sample fails at upload. Loading the cooked file in
-place of its source, by the source's name, comes next (<code>roadmap/cooked-textures-engine.md</code> step 4).</p>
+(<code>PixelData::levelBytes</code>). A format the GPU can't sample fails at upload.</p>
+<p><strong>Cooked mode.</strong> <code>decodeImageFile(context, cooked)</code> with a <code>CookedLookup</code>
+loads a source image's cooked file in its place when there's a good one; <code>registerDefaultLoaders</code>
+passes one when the library's mode is <code>AssetMode::Cooked</code>. When it does, and what "good" means:
+<a href="asset_names.html#cooked">cooked mode</a>.</p>
 <ul>
   <li><strong>The GPU write happens on the worker.</strong> <code>decodeImageFile</code> (and the glTF loader's embedded images) end with <code>prepared()</code>, so where the device supports host image copy the texture is already in GPU memory when it reaches <code>uploadTexture</code>, which then only wraps it. See <a href="../gpu/resource_allocator.html"><code>gpu::ResourceAllocator</code></a>.</li>
   <li><strong>Mips are averaged in linear light</strong> for sRGB images. Averaging the stored bytes would darken them: black and white average to 188, not 128.</li>

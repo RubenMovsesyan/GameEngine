@@ -386,8 +386,8 @@ void engineSections() {
     const assets::LibraryConfig fromSection = made.value_or(assets::LibraryConfig{});
     const assets::LibraryConfig defaults;
     CHECK(fromSection.names.layout().cooked_name == defaults.names.layout().cooked_name);
-    CHECK(fromSection.names.layout().cooked_root == defaults.names.layout().cooked_root);
-    CHECK(fromSection.names.layout().source_root == "assets"); // the section's default source
+    CHECK(fromSection.names.layout().cooked_root == std::filesystem::absolute(defaults.names.layout().cooked_root));
+    CHECK(fromSection.names.layout().source_root == std::filesystem::absolute("assets")); // the section's default source, made absolute
     CHECK(fromSection.threading == defaults.threading && fromSection.worker_threads == defaults.worker_threads);
     CHECK(fromSection.upload_ms == defaults.upload_ms && fromSection.upload_bytes == defaults.upload_bytes);
     CHECK(fromSection.memory_budget == defaults.memory_budget && fromSection.evict_bytes == defaults.evict_bytes);
@@ -398,7 +398,8 @@ void engineSections() {
     const assets::LibraryConfig set = assets::libraryConfig(project);
     CHECK(project.errors().empty());
     CHECK(set.threading == assets::Threading::OwnThread && set.memory_budget == usize{64} << 20 && set.upload_ms == 1.5f);
-    CHECK(config::structInfo<engine::Assets>().fields.size() == 12);
+    CHECK(config::structInfo<engine::Assets>().fields.size() == 13);
+    CHECK(fromSection.mode == defaults.mode);
 
     // An unusable cooked-name pattern: reported against the project, and the default naming used.
     const config::Project bad(config::ProjectOptions{.sets = {"assets.cooked.name='{path}.ktx2'"}});

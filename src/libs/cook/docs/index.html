@@ -56,7 +56,9 @@ CookSummary cook::cookDirectory(const assets::AssetNames&amp; names, const CookS
                                 unsigned threads = 0, const CookProgress&amp; progress = {}, std::stop_token stop = {});
 // One file: decode, encode, write (through a temporary and a rename).
 std::expected&lt;CookedFile, std::string&gt; cook::cookFile(const path&amp; source, const path&amp; output, const CookSettings&amp; settings);</code></pre>
-<p>It always re-cooks: the staleness check from the file's metadata comes with the packager.</p>
+<p>It always re-cooks. The metadata keys about the source, and the freshness check the engine runs on them,
+are the engine's (<code>assets/cooked.hpp</code>: <code>sourceMetadata</code>, <code>checkSource</code>); the
+packager's incremental cook will use the same check to skip what's current.</p>
 
 <h2 id="file">One file</h2>
 <p>One file, in <code>cook::cookFile</code>:</p>

@@ -16,12 +16,14 @@
 #include <libs/cook/decode.hpp>
 #include <libs/cook/encoder.hpp>
 
+#include <engine/assets/cooked.hpp>
 #include <engine/assets/ktx2.hpp>
 #include <engine/assets/loaders/image.hpp>
 #include <libs/testing/generated_assets.hpp>
 
 #include <unistd.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -441,6 +443,43 @@ void testFixtures(const std::filesystem::path& dir, bool update) {
     }
 }
 
+// assets::cooked::checkSource on a file the cooker wrote: fresh as written; fresh after a touch
+// (same bytes, new time: the hash decides); stale after an edit; trusted with no source.
+void testFreshness(const std::filesystem::path& dir) {
+    namespace cooked = assets::cooked;
+    std::filesystem::create_directories(dir / "fresh");
+    const std::filesystem::path source = dir / "fresh" / "f.tga";
+    testing::writeTga(source, 32, 9);
+    const std::filesystem::path output = dir / "fresh" / "f.ktx2";
+    CHECK(cook::cookFile(source, output, {}).has_value());
+    const auto check = [&] {
+        const std::vector<u8> bytes = readAll(output);
+        const auto view = ktx2::parse(bytes);
+        return view ? cooked::checkSource(*view, source) : cooked::SourceCheck{cooked::Freshness::Stale, view.error()};
+    };
+    CHECK(check().freshness == cooked::Freshness::Fresh);
+    std::filesystem::last_write_time(source, std::filesystem::last_write_time(source) + std::chrono::seconds(5));
+    CHECK(check().freshness == cooked::Freshness::Fresh); // touched: the bytes still match
+    {
+        std::vector<u8> bytes = readAll(source);
+        bytes.back() ^= 0xFF; // same size, other contents
+        std::ofstream(source, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    const cooked::SourceCheck edited = check();
+    CHECK(edited.freshness == cooked::Freshness::Stale && edited.reason.find("changed") != std::string::npos);
+    testing::writeTga(source, 64, 9); // another size
+    CHECK(check().reason.find("bytes, it was") != std::string::npos);
+    std::filesystem::remove(source);
+    CHECK(check().freshness == cooked::Freshness::NoSource);
+
+    // A file that doesn't say what it was cooked from (cookPixels alone) is never fresh.
+    testing::writeTga(source, 32, 9);
+    const auto bare = cook::encodeKtx2(*cook::cookPixels(testImage(8, 8, ColorSpace::Srgb), {}));
+    const auto view = ktx2::parse(*bare);
+    CHECK(view && cooked::checkSource(*view, source).freshness == cooked::Freshness::Stale);
+    CHECK(cooked::hex64(cooked::fnv1a64(std::vector<u8>{'a'})) == "af63dc4c8601ec8c"); // FNV-1a's published value for "a"
+}
+
 void testCookFiles(const std::filesystem::path& dir) {
     const std::filesystem::path root = dir / "res";
     std::filesystem::create_directories(root / "nested");
@@ -557,6 +596,7 @@ int main(int argc, char** argv) {
     }
     std::printf("cooker_test: files\n");
     testCookFiles(dir);
+    testFreshness(dir);
 
     std::filesystem::remove_all(dir);
     std::printf("cooker_test: %d checks, %d failed\n", g_checks, g_failures);

@@ -52,7 +52,7 @@ struct Sandboxes {
             // One binary per sandbox: the engine + that sandbox's own entry point. Each entry
             // file is named after its directory (not a shared "main.cpp"): buildcpp's
             // dependency map is keyed by file stem.
-            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress", "config_test", "texture_test"};
+            std::vector<std::string> names = {"model_test", "point_test", "asset_test", "asset_stress", "config_test", "texture_test", "texture_load"};
             if (!gameengine::GameEngine::metal) {
                 names.insert(names.end(), {"recorder_test", "render_test"}); // render_test captures through Recorder
             }

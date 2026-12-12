@@ -629,8 +629,9 @@ parse.
    1–5: the KTX2 reader, the `.ktx2` decoder, freshness, the lookup (now driven by
    `assets.mode` and `assets.cooked`), and the benchmark.
 
-   *In progress:* cooked-textures-engine.md steps 1 and 2 are done (the KTX2 reader, the
-   `.ktx2` decoder and its upload, fixtures, texture_test).
+   *Done 2026-12-11*: cooked-textures-engine.md steps 1-5 (see the notes there). `assets.mode`
+   (source | cooked) is in engine.idl; the game template has a `cooked` profile, and
+   `./check gpu` cooks the template and runs it that way.
 7. **`apps/packager`**, with `cook` and `check`, and `gameengine::tools()`.
    - Incremental cooking with the cook rules from the config (this replaces
      cooked-textures.md section 4's sidecar idea).

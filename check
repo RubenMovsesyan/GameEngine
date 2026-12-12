@@ -144,6 +144,18 @@ gpu() {
 	fi
 	step "game template: 60 frames, the fast profile"
 	run "$GAME" --profile fast --frames 60
+	# Cooked mode end to end: the cooker cooks the template's assets (into a temporary directory,
+	# not its .cooked/), and the game, run with --profile cooked, loads the cooked file in the
+	# source's place -- under the validation layer, and with the lookup's debug line to prove it.
+	step "game template, cooked: cook its assets, then --profile cooked (validation layer)"
+	cooked_dir=$(mktemp -d)
+	run .build/bin/apps/cooker --cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
+	validated_run env GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 30
+	if ! env LOG_LEVEL=DEBUG GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 5 2>&1 | grep -q 'checker.png: cooked,'; then
+		echo "FAILED: the game didn't load textures/checker.png's cooked file"
+		exit 1
+	fi
+	rm -rf "$cooked_dir"
 	step "asset_stress: 200 models, 256px"
 	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2
 	step "asset_stress: 200 models, 256px, Threading::OwnThread"

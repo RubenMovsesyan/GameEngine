@@ -75,10 +75,12 @@ std::optional<std::filesystem::path> collapse(std::string_view text) {
     return out;
 }
 
+// Absolute, with symlinks resolved as far as the path exists: AssetLibrary keys files by their
+// canonical path, so a source root reached through a symlink must compare equal to it.
 std::filesystem::path absoluteNormal(const std::filesystem::path& path) {
     std::error_code error;
-    const std::filesystem::path absolute = std::filesystem::absolute(path, error);
-    return (error ? path : absolute).lexically_normal();
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(std::filesystem::absolute(path, error), error);
+    return (error ? path : canonical).lexically_normal();
 }
 
 } // namespace
@@ -105,9 +107,12 @@ std::expected<AssetNames, std::string> AssetNames::make(Layout layout) {
 }
 
 std::expected<AssetNames, std::string> AssetNames::fromSection(const engine::Assets& section, const std::filesystem::path& root) {
+    // Absolute now, so a later change of working directory can't move them.
+    std::error_code error;
+    const auto absolute = [&](const std::filesystem::path& path) { return std::filesystem::absolute(path, error).lexically_normal(); };
     return make({
-        .source_root = (root / section.source).lexically_normal(),
-        .cooked_root = (root / section.cooked.dir).lexically_normal(),
+        .source_root = absolute(root / section.source),
+        .cooked_root = absolute(root / section.cooked.dir),
         .cooked_name = section.cooked.name,
     });
 }

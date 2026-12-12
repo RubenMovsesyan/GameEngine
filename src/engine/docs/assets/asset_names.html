@@ -94,7 +94,7 @@ cooked files where it says).</p>
     label (<a href="asset_library.html">AssetPath</a>). An absolute path still loads as it is,
     so tools and tests that make their own files keep working.</li>
   <li>Without a project, names are relative to the working directory: the library behaves as it
-    did before names existed.</li>
+    did before names existed. From a project both directories are made absolute when read.</li>
 </ul>
 
 <h2 id="pattern">The cooked name</h2>
@@ -157,12 +157,41 @@ class AssetNames {
     names included, from the project's <code>assets:</code> section.</li>
 </ul>
 
-<h2 id="later">Later</h2>
-<p>The engine doesn't read cooked files yet. When it does (cooked mode,
-<code>roadmap/cooked-textures-engine.md</code>), a name will resolve through <code>cooked()</code>
-to the file the cooker wrote, and then to a pack entry, chosen by <code>assets.mode</code>.</p>
+<h2 id="cooked">Cooked mode: <code>assets.mode</code></h2>
+<pre><code>assets:
+  mode: cooked      # or source, the default
+profiles:
+  cooked: { assets: { mode: cooked } }   # ./run --profile cooked</code></pre>
+<p>The game keeps asking for the source's name: <code>load&lt;Texture&gt;("textures/wood.png")</code>. In
+cooked mode the image loader (<code>CookedLookup</code>, set up by <code>registerDefaultLoaders</code> when
+<code>library.mode()</code> is <code>AssetMode::Cooked</code>) looks first at
+<code>names.cooked(name, "srgb"</code> or <code>"linear")</code>, the colour space coming from the label, and
+loads that file instead when all of these hold:</p>
+<ul>
+  <li>it exists, and parses (<a href="ktx2.html"><code>ktx2::parse</code></a>);</li>
+  <li>its format is in the colour space asked for, and this GPU can sample it (asked once, on the frame
+    thread, when the loaders are registered);</li>
+  <li>it's <strong>fresh</strong> (<code>assets::cooked::checkSource</code>, <code>assets/cooked.hpp</code>): the
+    source's size and modification time are what the cooker recorded; or, when only the time differs (a
+    checkout, a copy), its bytes hash the same (FNV-1a, read but not decoded); or there's <strong>no
+    source</strong> at all &mdash; a shipped game, where the cooked file is trusted.</li>
+</ul>
+<p>Otherwise the source loads, as in source mode, and nothing breaks: a missing cooked file is silent (at
+<code>LOG_LEVEL=DEBUG</code> each load says which file it took); a stale, broken or unusable one is a warning,
+once per file. The slot stays keyed by the source's name, so handles, glTF image sharing, scopes and eviction are
+the same in both modes, and so is the game's code. Both files are watched, so hot reload picks up an edit to the
+source (the cooked file goes stale: the source loads) and a recook (the cooked file loads again).
+<code>loaders::cookedStats()</code> counts what the lookups found. The mode is fixed when the library is
+built.</p>
+<p>The metadata keys a cooked file records (<code>gameengine.source</code>, <code>.size</code>, <code>.mtime</code>,
+<code>.fnv1a64</code>) are defined in <code>assets/cooked.hpp</code>; libs/cook writes them with
+<code>sourceMetadata()</code>, so writer and reader share one definition. Settings changes (a texture now wanted
+as BC5) are the cooker's business, not the engine's: it loads any valid file in the right colour space.</p>
+<p>Measured with <code>texture_load</code> (42 textures, 1k&ndash;4k, page cache warm): 333&nbsp;ms and
+2.5&nbsp;s of CPU from source, 85&nbsp;ms and 0.6&nbsp;s cooked; 1141&nbsp;MB of GPU memory against 285&nbsp;MB.
+Packs, a third mode, come later.</p>
 
-<footer>Source: <code>src/engine/assets/asset_names.hpp</code>, <code>src/engine/assets/asset_names.cpp</code>, <code>src/engine/config/schema/engine.idl</code></footer>
+<footer>Source: <code>src/engine/assets/asset_names.hpp</code>, <code>src/engine/assets/asset_names.cpp</code>, <code>src/engine/assets/cooked.hpp</code>, <code>src/engine/assets/loaders/image.cpp</code>, <code>src/engine/config/schema/engine.idl</code></footer>
 </main>
 </div>
 </body>

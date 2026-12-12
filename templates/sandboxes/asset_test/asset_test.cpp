@@ -8,6 +8,8 @@
 #include <engine/assets/loaders/image.hpp>
 #include <engine/utils/frame_hooks.hpp>
 
+#include <libs/testing/generated_assets.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -1084,6 +1086,82 @@ void testKtx2() {
     CHECK(!loaders::decodeKtx2(broken([](auto& b) { b[1] = 'k'; })));
 }
 
+// AssetMode::Cooked's lookup in the image decoder, without a GPU: which file a source name
+// loads, for each thing that can be true of its cooked file. (Fresh, with a recorded source,
+// needs a file the cooker wrote: cooker_test covers checkSource; texture_test and ./check gpu
+// the whole path.)
+void testCookedLookup() {
+    using graphics::primitives::scene::PixelData;
+    const fs::path root = g_dir / "cooked_lookup";
+    const fs::path out = root / ".cooked";
+    fs::create_directories(out / "tex");
+    fs::create_directories(root / "tex");
+    const auto names = AssetNames::make({.source_root = root, .cooked_root = out});
+    CHECK(names.has_value());
+    if (!names) {
+        return;
+    }
+    loaders::CookedLookup lookup{.names = *names};
+    lookup.sampleable.fill(true);
+    const auto decode = [&](const fs::path& file, std::string label, const loaders::CookedLookup* with) {
+        DecodeContext context(AssetPath{file, std::move(label)});
+        return loaders::decodeImageFile(context, with);
+    };
+    const auto copyFixture = [&](const char* fixture, const fs::path& to) {
+        fs::create_directories(to.parent_path());
+        fs::copy_file(fixturesDir() / fixture, to, fs::copy_options::overwrite_existing);
+    };
+    loaders::resetCookedStats();
+
+    // No source, a cooked file: a shipped game. Trusted.
+    copyFixture("bc7_srgb.ktx2", out / "tex/shipped.png@srgb.ktx2");
+    auto pixels = decode(root / "tex/shipped.png", "", &lookup);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_BC7_SRGBA && pixels->width == 70);
+    CHECK(loaders::cookedStats().cooked == 1);
+
+    // A source, and a cooked file that doesn't say what it was cooked from: stale, the source.
+    testing::writeTga(root / "tex/edited.tga", 16, 1);
+    copyFixture("bc7_srgb.ktx2", out / "tex/edited.tga@srgb.ktx2");
+    pixels = decode(root / "tex/edited.tga", "srgb", &lookup);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_SRGB8A8 && pixels->width == 16);
+    CHECK(loaders::cookedStats().stale == 1);
+    pixels = decode(root / "tex/edited.tga", "srgb", &lookup); // warned once; counted again
+    CHECK(loaders::cookedStats().stale == 2);
+
+    // Not cooked: the source.
+    testing::writeTga(root / "tex/plain.tga", 8, 2);
+    pixels = decode(root / "tex/plain.tga", "linear", &lookup);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_RGBA8 && pixels->width == 8);
+    CHECK(loaders::cookedStats().missing == 1);
+
+    // Asked for as data (linear), cooked as colour: the wrong file, the source.
+    copyFixture("bc7_srgb.ktx2", out / "tex/plain.tga@linear.ktx2");
+    pixels = decode(root / "tex/plain.tga", "linear", &lookup);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_RGBA8);
+    CHECK(loaders::cookedStats().unusable == 1);
+    // The right colour space (BC5 is data), but a format this "GPU" can't sample: the source.
+    copyFixture("bc5_linear.ktx2", out / "tex/plain.tga@linear.ktx2");
+    loaders::CookedLookup no_bc = lookup;
+    no_bc.sampleable.fill(false);
+    pixels = decode(root / "tex/plain.tga", "linear", &no_bc);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_RGBA8);
+    CHECK(loaders::cookedStats().unusable == 2);
+    // With the format sampleable and no source to compare with (removed): the BC5 file.
+    fs::remove(root / "tex/plain.tga");
+    pixels = decode(root / "tex/plain.tga", "linear", &lookup);
+    CHECK(pixels && pixels->format == SG_PIXELFORMAT_BC5_RG);
+    // A broken cooked file: the source (here none: the load fails, as it would uncooked).
+    std::ofstream(out / "tex/plain.tga@linear.ktx2") << "not a ktx2";
+    CHECK(!decode(root / "tex/plain.tga", "linear", &lookup));
+    CHECK(loaders::cookedStats().unusable == 3);
+
+    // Outside the source root, nothing is cooked for it; and no lookup (AssetMode::Source) never looks.
+    testing::writeTga(g_dir / "outside.tga", 4, 3);
+    CHECK(decode(g_dir / "outside.tga", "", &lookup).has_value());
+    CHECK(decode(root / "tex/shipped.png", "", nullptr).has_value() == false); // no source, no lookup: fails
+    CHECK(loaders::cookedStats().cooked == 2);
+}
+
 void testGltf() {
     // One triangle, no normals or uvs, used by two root nodes.
     const std::string buffer = "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIAAAA=";
@@ -1211,6 +1289,7 @@ int main() {
         {"idle", testIdle},
         {"images", testImages},
         {"ktx2", testKtx2},
+        {"cooked lookup", testCookedLookup},
         {"gltf", testGltf},
         {"frame hooks", testFrameHooks},
     };

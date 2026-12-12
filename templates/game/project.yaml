@@ -23,3 +23,5 @@ game:
 profiles:
   fast:                     # ./run --profile fast
     game: { fade_seconds: 0.25 }
+  cooked:                   # ./run --profile cooked: textures from .cooked/, where they're fresh
+    assets: { mode: cooked }  # (cook first: ../../run cooker --cook --project project.yaml)

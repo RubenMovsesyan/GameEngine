@@ -73,7 +73,7 @@ profiles:
 <h2 id="sections">The engine's sections</h2>
 <table>
   <tr><th>Section</th><th>Struct</th><th>Read by</th></tr>
-  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: asset names (<code>source</code>, <code>cooked.dir</code>, <code>cooked.name</code>: <a href="../assets/asset_names.html">asset names</a>), threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(project)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test and the game template do); the cooker, for where cooked files go</td></tr>
+  <tr><td><code>assets:</code></td><td><code>engine::Assets</code>: asset names (<code>source</code>, <code>cooked.dir</code>, <code>cooked.name</code>: <a href="../assets/asset_names.html">asset names</a>), <code>mode</code> (source or <a href="../assets/asset_names.html#cooked">cooked</a>), threading, worker threads, upload and eviction budgets, memory budget, hot reload</td><td><code>assets::libraryConfig(project)</code> &rarr; <code>assets::LibraryConfig</code>, when a program builds its library from it (model_test and the game template do); the cooker, for where cooked files go</td></tr>
 </table>
 <p>The keys, with their defaults and ranges, are in <code>engine.idl</code>. An empty
 <code>assets:</code> gives exactly <code>LibraryConfig</code>'s defaults (but for

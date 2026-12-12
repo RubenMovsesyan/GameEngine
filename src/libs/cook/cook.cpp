@@ -1,0 +1,178 @@
+#include <libs/cook/cook.hpp>
+#include <libs/cook/encoder.hpp>
+
+#include <engine/assets/cooked.hpp>
+#include <engine/assets/ktx2.hpp>
+#include <engine/assets/loaders/image.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+#include <system_error>
+
+namespace cook {
+
+namespace {
+
+using graphics::primitives::scene::PixelData;
+
+std::expected<std::vector<u8>, std::string> readFile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return std::unexpected("can't open " + path.string());
+    }
+    std::vector<u8> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (file.bad()) {
+        return std::unexpected("can't read " + path.string());
+    }
+    return bytes;
+}
+
+std::string settingsText(const CookSettings& settings) {
+    return "format=" + std::string(kTextureFormatNames[static_cast<std::size_t>(settings.format)]) +
+           " quality=" + std::string(kCookQualityNames[static_cast<std::size_t>(settings.quality)]) +
+           " color=" + std::string(kColorSpaceNames[static_cast<std::size_t>(settings.color_space)]);
+}
+
+} // namespace
+
+std::expected<sg_pixel_format, std::string> cookedFormat(const CookSettings& settings) {
+    const bool srgb = settings.color_space == assets::loaders::ColorSpace::Srgb;
+    switch (settings.format) {
+        case TextureFormat::BC7:
+            return srgb ? SG_PIXELFORMAT_BC7_SRGBA : SG_PIXELFORMAT_BC7_RGBA;
+        case TextureFormat::RGBA8:
+            return srgb ? SG_PIXELFORMAT_SRGB8A8 : SG_PIXELFORMAT_RGBA8;
+        case TextureFormat::BC5:
+        case TextureFormat::BC4:
+            if (srgb) {
+                return std::unexpected(std::string(kTextureFormatNames[static_cast<std::size_t>(settings.format)]) + " holds data, not colour: cook it with the linear colour space");
+            }
+            return settings.format == TextureFormat::BC5 ? SG_PIXELFORMAT_BC5_RG : SG_PIXELFORMAT_BC4_R;
+    }
+    return std::unexpected("unknown texture format");
+}
+
+std::vector<std::pair<std::string, std::string>> cookMetadata(const CookSettings& settings) {
+    const Encoder& coder = encoder(settings.encoder);
+    return {
+        {"gameengine.cook.settings", settingsText(settings)},
+        {"gameengine.cook.encoder", std::string(coder.name) + " " + std::to_string(coder.version)},
+        {"gameengine.cook.version", std::to_string(kCookVersion)},
+    };
+}
+
+std::expected<Ktx2Texture, std::string> cookPixels(const PixelData& pixels, const CookSettings& settings) {
+    const auto format = cookedFormat(settings);
+    if (!format) {
+        return std::unexpected(format.error());
+    }
+    if (pixels.format != SG_PIXELFORMAT_RGBA8 && pixels.format != SG_PIXELFORMAT_SRGB8A8) {
+        return std::unexpected("cook: source pixels must be RGBA8 or SRGB8A8");
+    }
+    if (pixels.levels.empty()) {
+        return std::unexpected("cook: source has no levels");
+    }
+
+    Ktx2Texture texture{.format = *format, .width = pixels.width, .height = pixels.height};
+    const Encoder& coder = encoder(settings.encoder);
+    for (u32 level = 0; level < pixels.levels.size(); ++level) {
+        const PixelData::Level& source = pixels.levels[level];
+        const RgbaLevel rgba{
+            .width = assets::ktx2::levelExtent(pixels.width, level),
+            .height = assets::ktx2::levelExtent(pixels.height, level),
+            .pixels = std::span(pixels.bytes).subspan(source.offset, source.size),
+        };
+        if (rgba.pixels.size() != usize{rgba.width} * rgba.height * 4) {
+            return std::unexpected("cook: level " + std::to_string(level) + " of the source has the wrong size");
+        }
+        if (settings.format == TextureFormat::RGBA8) {
+            texture.levels.emplace_back(rgba.pixels.begin(), rgba.pixels.end());
+            continue;
+        }
+        if (!coder.supports(settings.format)) {
+            return std::unexpected(std::string(coder.name) + " can't encode " + std::string(kTextureFormatNames[static_cast<std::size_t>(settings.format)]));
+        }
+        auto encoded = coder.encode(rgba, settings.format, settings);
+        if (!encoded) {
+            return std::unexpected(encoded.error());
+        }
+        texture.levels.push_back(std::move(*encoded));
+    }
+    texture.metadata = cookMetadata(settings);
+    return texture;
+}
+
+std::expected<CookedTexture, std::string> cookSource(const std::filesystem::path& source, const CookSettings& settings) {
+    std::error_code error;
+    const auto modified = std::filesystem::last_write_time(source, error);
+    if (error) {
+        return std::unexpected("can't stat " + source.string() + ": " + error.message());
+    }
+    const auto bytes = readFile(source);
+    if (!bytes) {
+        return std::unexpected(bytes.error());
+    }
+    auto pixels = assets::loaders::decodeImage(*bytes, settings.color_space);
+    if (!pixels) {
+        return std::unexpected(pixels.error());
+    }
+    auto texture = cookPixels(*pixels, settings);
+    if (!texture) {
+        return std::unexpected(texture.error());
+    }
+    for (auto& entry : assets::cooked::sourceMetadata(source, *bytes, modified)) { // what checkSource() compares
+        texture->metadata.push_back(std::move(entry));
+    }
+    return CookedTexture{std::move(*pixels), std::move(*texture), bytes->size()};
+}
+
+std::expected<CookedFile, std::string> cookFile(const std::filesystem::path& source, const std::filesystem::path& output, const CookSettings& settings) {
+    const auto cooked = cookSource(source, settings);
+    if (!cooked) {
+        return std::unexpected(cooked.error());
+    }
+    if (auto written = writeKtx2(cooked->cooked, output); !written) {
+        return std::unexpected(written.error());
+    }
+    std::error_code error;
+    return CookedFile{source, output, cooked->source_bytes, std::filesystem::file_size(output, error)};
+}
+
+std::optional<std::filesystem::path> cookedPath(const assets::AssetNames& names, const std::filesystem::path& source, const CookSettings& settings) {
+    return names.cooked(source, kColorSpaceNames[static_cast<std::size_t>(settings.color_space)]);
+}
+
+bool isSourceImage(const std::filesystem::path& path) {
+    std::string extension = path.extension().string();
+    std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return std::tolower(c); });
+    constexpr std::array<std::string_view, 5> kExtensions = {".png", ".jpg", ".jpeg", ".tga", ".bmp"};
+    return std::ranges::find(kExtensions, extension) != kExtensions.end();
+}
+
+std::vector<std::filesystem::path> listSourceImages(const std::filesystem::path& root, std::size_t limit, std::stop_token stop) {
+    std::vector<std::filesystem::path> files;
+    std::error_code error;
+    const auto options = std::filesystem::directory_options::skip_permission_denied;
+    for (auto it = std::filesystem::recursive_directory_iterator(root, options, error);
+         !error && it != std::filesystem::recursive_directory_iterator() && !stop.stop_requested(); it.increment(error)) {
+        if (it->is_directory(error) && it->path().filename().string().starts_with(".")) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(error) && isSourceImage(it->path())) {
+            if (files.size() == limit) {
+                break;
+            }
+            files.push_back(it->path().lexically_relative(root));
+        }
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+} // namespace cook

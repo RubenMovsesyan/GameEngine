@@ -4,9 +4,20 @@ compile_commands.json
 .cache/
 .team/
 
-# Test assets under sandbox/*/test_assets/ -- keep the directory, not its contents.
-sandbox/*/test_assets/*
-!sandbox/*/test_assets/.gitkeep
+# Test assets under templates/<project>/<sandbox>/test_assets/ -- keep the directory, not its contents.
+templates/*/*/test_assets/*
+!templates/*/*/test_assets/.gitkeep
+# A template built on its own (templates/<project>/build.cpp): its build script and output.
+templates/*/build
+templates/*/.build*/
+templates/*/compile_commands.json
 .build-asan/
 .build-tsan/
 .perf/
+# Cooked assets (./run cooker --cook <dir>): build output, regenerated from the sources.
+.cooked/
+# Test assets (python3 tools/fetch_test_assets.py): downloaded, CC0, not in git yet.
+/test_assets/
+
+# Python bytecode (tools/)
+__pycache__/

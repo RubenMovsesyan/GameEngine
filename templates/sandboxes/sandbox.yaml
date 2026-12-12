@@ -1,0 +1,35 @@
+# The sandboxes' project file (config::Project). Every sandbox reads it at startup, the way a game
+# reads its own: the recipe bakes its path in. The sections are defined, with every key's
+# meaning and default, in src/engine/config/schema/engine.idl.
+#
+#   ./run model_test --profile low_memory           a profile, over everything below
+#   ./run model_test --set assets.hot_reload=false  one key, over everything
+#
+# asset_stress and render_test configure their own AssetLibrary: a test shouldn't change with
+# this file.
+
+assets:
+  # Names are relative to the repo's test_assets/ (tools/fetch_test_assets.py fills it):
+  #   ./run model_test --model models/marble_bust_01/marble_bust_01_2k.gltf
+  source: ../../test_assets
+  cooked:
+    dir: ../../test_assets/.cooked      # the cooker's output, mirroring test_assets/
+    name: "{path}@{variant}.ktx2"
+  hot_reload: true          # model_test: save a .glb again and it updates live
+
+# How the packager cooks test_assets/ (./run packager cook --project templates/sandboxes/sandbox.yaml):
+# the Poly Haven sets name their maps _diff (colour), _nor_gl (normals), and _arm, _rough, _metal
+# (occlusion, roughness, metalness: data). A map cooked in the wrong colour space is missing in
+# packed mode, where nothing falls back to the source.
+cook:
+  textures:
+    defaults: { format: bc7, quality: normal, color: srgb }
+    rules:
+      - { match: "**/*_nor*", format: bc5, color: linear }
+      - { match: "**/*_arm*", color: linear }
+      - { match: "**/*_rough*", color: linear }
+      - { match: "**/*_metal*", color: linear }
+
+profiles:
+  low_memory:
+    assets: { memory_budget_mb: 64, evict_mb: 16 }

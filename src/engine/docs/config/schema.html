@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Config schemas (IDL) — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>config</h4>
+  <a href="project.html">Project</a>
+  <a href="schema.html">Config schemas (IDL)</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is for</a>
+  <a href="#idl">Writing a schema</a>
+  <a href="#generated">What is generated</a>
+  <a href="#sections">Sections</a>
+  <a href="#reading">Reading a file</a>
+  <a href="#errors">Errors</a>
+  <a href="#build">Building it in</a>
+  <a href="#tests">Tests</a>
+</nav>
+
+<main>
+
+<h1>Config schemas</h1>
+<p class="lede">
+  A config's shape is written once, in OMG IDL, and compiled into C++ structs that read and
+  write themselves from YAML. Every mistake in a file is reported with its file, line, column
+  and key path, and leaves that key's default in place. The compiler is ours, in Python
+  (<code>tools/idl/</code>), so Python tools read the same schema. The runtime is
+  <code>src/engine/config/</code>. The engine's own sections are in
+  <code>src/engine/config/schema/engine.idl</code>, read from a game's
+  <a href="project.html">project file</a>.
+</p>
+
+<h2 id="what">What it is for</h2>
+<ul>
+  <li>One schema per owner, next to its code. The engine, the packager and the game each own
+    sections of the one project file.</li>
+  <li>The struct carries its defaults, so a missing key, or a whole missing file, still gives
+    a working config.</li>
+  <li>The tables (<code>config::structInfo&lt;T&gt;()</code>) describe every field, with its
+    type, default, range, unit and doc. Generated docs, and later a settings UI, read them.</li>
+</ul>
+
+<h2 id="idl">Writing a schema</h2>
+<pre><code>module engine {
+  /// Where assets are read from at run time.
+  enum AssetMode { source, cooked, packed };
+
+  /// assets: in project.yaml
+  struct Assets {
+    /// What load("x/y.png") is relative to.
+    @default("assets") string source;
+    @default(source) AssetMode mode;
+    @default(TRUE) boolean hot_reload;
+    @default(512) @range(min=0, max=65536) @unit("MiB") unsigned long memory_budget_mb;
+    @optional string note;
+    sequence&lt;string&gt; tags;
+  };
+};</code></pre>
+<p>The subset is standard IDL 4, so any IDL tool can read these files:</p>
+<table>
+  <tr><th>What</th><th>Accepted</th></tr>
+  <tr><td>Definitions</td><td><code>module</code> (nested too), <code>struct</code>, <code>enum</code>; <code>#include "x.idl"</code> or <code>&lt;x.idl&gt;</code> (searched in <code>-I</code> directories)</td></tr>
+  <tr><td>Types</td><td><code>boolean</code>, <code>string</code>, <code>octet</code>, <code>short</code>, <code>long</code>, <code>long long</code> (and <code>unsigned</code>), <code>int8</code>&hellip;<code>uint64</code>, <code>float</code>, <code>double</code>, <code>sequence&lt;T&gt;</code>, and structs and enums declared earlier</td></tr>
+  <tr><td>Annotations</td><td><code>@default(v)</code>, <code>@range(min=a, max=b)</code>, <code>@min(a)</code>, <code>@max(b)</code>, <code>@unit("ms")</code>, <code>@optional</code></td></tr>
+  <tr><td>Docs</td><td><code>///</code> lines before a struct, enum, member or enumerator. Other tools see plain comments.</td></tr>
+  <tr><td>Rejected, with the line</td><td>unions, interfaces, typedefs, constants, arrays, inheritance, forward declarations, any other annotation, a C++ keyword as a name, a struct that contains itself</td></tr>
+</table>
+<p>
+  A <code>@default</code> must match its type: <code>TRUE</code>/<code>FALSE</code>, a whole
+  number that fits, a quoted string, or one of the enum's names. It must also sit inside its
+  range. An <code>@optional</code> member has no default: it is either there or not. A range
+  on a <code>sequence</code> applies to each element.
+</p>
+
+<h2 id="generated">What is generated</h2>
+<p><code>tools/idl/gen_cpp.py x.idl --out DIR</code> writes <code>DIR/x.hpp</code> and
+<code>DIR/x.cpp</code>, included as <code>&lt;idl/x.hpp&gt;</code>. It rewrites a file only when
+its contents change, so it runs on every build and recompiles nothing that didn't change.</p>
+<table>
+  <tr><th>IDL</th><th>C++</th></tr>
+  <tr><td><code>module a { module b {</code></td><td><code>namespace a::b {</code></td></tr>
+  <tr><td><code>struct S</code></td><td><code>struct S</code>: defaults as member initializers, <code>operator==</code>; free functions <code>load(config::Reader&amp;, ryml::ConstNodeRef, S&amp;)</code> and <code>save(ryml::NodeRef, const S&amp;)</code></td></tr>
+  <tr><td><code>enum E</code></td><td><code>enum class E : std::uint32_t</code>; <code>config::name(e)</code>, <code>config::fromName&lt;E&gt;("x")</code></td></tr>
+  <tr><td>integers, <code>float</code>, <code>double</code>, <code>boolean</code>, <code>string</code></td><td><code>std::int32_t</code> etc. by width, <code>float</code>, <code>double</code>, <code>bool</code>, <code>std::string</code></td></tr>
+  <tr><td><code>sequence&lt;T&gt;</code>, <code>@optional T</code></td><td><code>std::vector&lt;T&gt;</code>, <code>std::optional&lt;T&gt;</code></td></tr>
+  <tr><td>each struct / enum</td><td><code>config::structInfo&lt;S&gt;()</code> / <code>config::enumInfo&lt;E&gt;()</code>: name, doc, and per field its name, IDL type, default as written, min, max, unit, doc, optional</td></tr>
+</table>
+<p>An <code>#include</code>d schema's header is <code>#include</code>d. Its code is generated by
+whoever owns it, never twice.</p>
+
+<h2 id="sections">Sections</h2>
+<p>A struct named <code>Sections</code> lists the schema's top-level sections of a project file, one field each, the
+field's name being the key:</p>
+<pre><code>/// The engine's top-level sections of the project file, one per field (config::sections()).
+struct Sections {
+  Assets assets;
+  Cook cook;
+};</code></pre>
+<p>For it the generated <code>.cpp</code> also registers each field when the program starts:
+<code>config::registerSection({"assets", &amp;structInfo&lt;engine::Assets&gt;(), read})</code>, where <code>read</code>
+reads the section from a <code>config::Project</code>, so its errors land in <code>errors()</code>. Any program
+that links the schema's object knows those sections by name (<code>&lt;engine/config/sections.hpp&gt;</code>):</p>
+<pre><code>std::span&lt;const config::SectionInfo&gt; config::sections();          // {name, type, read}, in registration order
+std::span&lt;const config::SectionInfo&gt; config::duplicateSections(); // a name two schemas both declared</code></pre>
+<p>That's how the packager, built by a game's build with the game's generated objects linked in, checks the game's
+sections without knowing them. A <code>Sections</code> field must be a plain struct (not a sequence, not
+<code>@optional</code>): <code>gen_cpp.py</code> refuses anything else. The <code>Sections</code> struct itself is an
+ordinary struct too, unused by the program.</p>
+
+<h2 id="reading">Reading a file</h2>
+<pre><code>#include &lt;engine/config/schema.hpp&gt;
+#include &lt;idl/engine.hpp&gt;
+
+config::Errors errors;
+const config::Document document = config::Document::load("project.yaml", errors);
+engine::Assets assets;                     // the defaults
+config::load(document, assets, errors);    // what the file says, over them
+if (!errors.empty()) std::fputs(errors.format().c_str(), stderr);
+
+std::string yaml = config::dump(assets);   // every field, defaults included</code></pre>
+<ul>
+  <li><code>config::Document</code> parses with positions kept. A syntax error becomes one
+    error, and the document comes out empty. An empty file is an empty map.</li>
+  <li><code>config::Reader</code> is what generated <code>load()</code>s read through: the
+    document, the errors, and the key path so far. <code>config::read()</code> reads one value
+    of any schema type, and <code>config::write()</code> writes one.</li>
+  <li>Reading never stops at the first error, and a bad value never overwrites a good default.
+    An element of a list with an error keeps its default, and the rest are read.</li>
+</ul>
+
+<h2 id="errors">Errors</h2>
+<pre><code>bad.yaml:1:1: memory_budget_mb: `70000` is above the maximum 65536
+bad.yaml:2:1: unknown key `windw` (did you mean `window`?)
+bad.yaml:3:11: window.width: `20` is below the minimum 64
+bad.yaml:3:22: window: unknown key `depth` (expected one of: width height title)
+bad.yaml:5:17: rules[0].format: `nope` is not one of: bc7 bc5 rgba8</code></pre>
+<p>Also reported: a value of the wrong kind (a list where a number goes), a whole number that
+doesn't fit its type, a key given twice, a file that can't be read, and YAML syntax.</p>
+
+<h2 id="build">Building it in</h2>
+<p><code>recipes/idl.hpp</code>, for any component (engine, game, tool):</p>
+<pre><code>const auto schemas = gameengine::idl(component, group, {
+    .engine = component.source("external/GameEngine"),   // where tools/idl/ is
+    .schemas = {component.source("schema/game.idl")},
+});
+binary.depends_on(*schemas.objects.front());</code></pre>
+<ul>
+  <li>The generator runs when the build is configured, before anything compiles.</li>
+  <li>The output is <code>&lt;component build dir&gt;/idl/idl/</code>, and the group's include
+    path gets <code>&lt;component build dir&gt;/idl</code>.</li>
+  <li>A schema error stops the build with its file and line.</li>
+  <li>The group must also use the engine's Exports, for <code>engine/config/</code> and
+    rapidyaml.</li>
+  <li>The build needs <code>python3</code>.</li>
+</ul>
+
+<h2 id="tests">Tests</h2>
+<table>
+  <tr><th>Test</th><th>Covers</th></tr>
+  <tr><td><code>tools/idl/test_idl.py</code></td><td>the parser's model (scoping, includes, docs, every integer spelling) and each rejected construct with its line; defaults as C++; rewrite-only-on-change</td></tr>
+  <tr><td><code>config_test</code> (sandbox)</td><td>generated code for <code>config_test.idl</code> (every feature): defaults, a good file, missing keys, every kind of bad value with line and path, syntax errors, dump and load back, the tables. <code>./run config_test file.yaml</code> lists what's wrong with a file.</td></tr>
+</table>
+<p>Both run in <code>./check</code>. <code>config_test</code> runs in the normal, ASan and TSan builds.</p>
+
+<footer>Source: <code>src/engine/config/</code>, <code>tools/idl/</code>, <code>recipes/idl.hpp</code></footer>
+</main>
+</div>
+</body>
+</html>

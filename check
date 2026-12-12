@@ -1,19 +1,27 @@
 #!/bin/sh
 # One command that says whether a change still works, and whether it got faster or slower.
 #
-#   ./check              build, asset_test, and asset_test again under ASan + UBSan and under
-#                        ThreadSanitizer (no window; TSan can't run the GPU tests: NVIDIA's
-#                        driver threads crash inside its allocator)
-#   ./check gpu          + render_test (image vs. golden) and asset_stress, normal and ASan, and
-#                        asset_stress --churn under the Vulkan validation layer (fails on any
-#                        validation or synchronization message: a GPU resource freed too early)
+#   ./check              the node dependency check (tools/check_deps.py), the IDL compiler's tests
+#                        (tools/idl), build, asset_test, config_test and cooker_test, and all three
+#                        again under ASan + UBSan and under ThreadSanitizer; then the game template
+#                        built in place, its project file checked and its textures cooked by its
+#                        packager, twice: the second cooks nothing; then packaged into
+#                        templates/game/dist/release (no window;
+#                        TSan can't run the GPU tests: NVIDIA's driver threads crash inside its
+#                        allocator)
+#   ./check gpu          + render_test (image vs. golden), the game template (60 frames; cooked; packaged,
+#                        from its packs only), asset_stress and the apps (each opens,
+#                        cooks one image through the window and quits: cooker), normal and ASan, and
+#                        under the Vulkan validation layer (fails on any validation or
+#                        synchronization message): texture_test's .ktx2 uploads three ways, and
+#                        asset_stress --churn (a GPU resource freed too early)
 #   ./check perf --save  keep the current build as the perf reference (.perf/, not in git):
 #                        run it before a change
 #   ./check perf         benchmark the current build against that reference: asset_stress with
 #                        vsync off, the two alternating run by run; non-zero if anything got worse
 #
 # Options for perf: --runs N (default 5; each metric is the median over runs).
-# Exits non-zero on the first failure. See docs/index.html ("Checking a change").
+# Exits non-zero on the first failure. See src/engine/docs/index.html ("Checking a change").
 set -e
 cd "$(dirname "$0")"
 
@@ -22,9 +30,9 @@ MODE=${1:-quick}
 
 [ -x ./build ] || clang++ -std=c++23 build.cpp -o build
 JOBS=$(getconf _NPROCESSORS_ONLN)
-BIN=.build/bin/sandbox
-ASAN_BIN=.build-asan/bin/sandbox
-TSAN_BIN=.build-tsan/bin/sandbox
+BIN=.build/bin/sandboxes
+ASAN_BIN=.build-asan/bin/sandboxes
+TSAN_BIN=.build-tsan/bin/sandboxes
 
 step() { printf '\n== %s\n' "$*"; }
 # Runs a sandbox; prints only its own output (sokol's log lines start with '['), and stops the
@@ -83,7 +91,45 @@ build_all() {
 	GAMEENGINE_SANITIZE=thread ./build -j "$JOBS"
 }
 
+# The node dependency rule (AGENTS.md): every include declared, the engine depends on no node.
+# The self-test first, so a checker that has stopped catching anything fails too.
+deps() {
+	step "node dependencies (tools/check_deps.py)"
+	run python3 tools/check_deps.py --self-test
+	run python3 tools/check_deps.py
+	step "IDL compiler (tools/idl)"
+	run python3 -m unittest discover -s tools/idl -q
+}
+
+# The game template (templates/game), from the outside in: built in its own directory against
+# the engine at ../.. the way a game builds against external/GameEngine, into its own .build/
+# (the first time compiles the engine again there). Then its project file, read with every
+# section it knows, by the game and by its packager (./build check-config); and the packager's
+# incremental cook, twice into a temporary directory: the second run must cook nothing; and its
+# release package laid out in templates/game/dist/release. No window.
+GAME=templates/game/.build/bin/game
+PACKAGER=templates/game/.build/bin/tools/packager
+game_template() {
+	step "game template: build in place (templates/game, --engine ../..), check its project file, cook twice"
+	(cd templates/game && { [ -x ./build ] || clang++ -std=c++23 build.cpp -o build; } && ./build -j "$JOBS")
+	run "$GAME" --check-config
+	run sh -c 'cd templates/game && ./build check-config'
+	cooked_dir=$(mktemp -d)
+	run "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
+	if ! "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir" | grep -q 'cooked 0, 1 current, 0 failed'; then
+		echo "FAILED: the packager cooked the template's texture again, though nothing changed"
+		exit 1
+	fi
+	rm -rf "$cooked_dir"
+	# The release package (./build package): packs, the game, the merged project file. Its
+	# --check-config runs from another directory, so it must find project.yaml next to itself.
+	run sh -c 'cd templates/game && rm -rf dist/release && ./build package'
+	run sh -c 'cd / && "$0" --check-config' "$PWD/templates/game/dist/release/game"
+	run test -s templates/game/dist/release/packs/base.pack
+}
+
 quick() {
+	deps
 	build_all
 	step "asset_test"
 	run "$BIN/asset_test"
@@ -92,6 +138,16 @@ quick() {
 	# The empty DEBUGINFOD_URLS keeps the symbolizer from looking debug info up online.
 	step "asset_test (ThreadSanitizer)"
 	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 "$TSAN_BIN/asset_test"
+	step "config_test, normal, ASan + UBSan and ThreadSanitizer"
+	run "$BIN/config_test"
+	run "$ASAN_BIN/config_test"
+	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 "$TSAN_BIN/config_test"
+	step "cooker_test, normal, ASan + UBSan and ThreadSanitizer"
+	# --fixtures: the engine's checked-in .ktx2 files are what the cooker writes now, byte for byte.
+	run .build/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
+	run .build-asan/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
+	run env DEBUGINFOD_URLS= TSAN_OPTIONS=halt_on_error=1 .build-tsan/bin/apps/cooker_test --fixtures templates/sandboxes/asset_test/fixtures
+	game_template
 }
 
 gpu() {
@@ -105,6 +161,26 @@ gpu() {
 	else
 		step "render_test: not built on this platform (needs gpu::BufferReadback), skipped"
 	fi
+	step "game template: 60 frames, the fast profile"
+	run "$GAME" --profile fast --frames 60
+	# Cooked mode end to end: the packager cooks the template's assets (into a temporary directory,
+	# not its .cooked/), and the game, run with --profile cooked, loads the cooked file in the
+	# source's place -- under the validation layer, and with the lookup's debug line to prove it.
+	step "game template, cooked: cook its assets, then --profile cooked (validation layer)"
+	cooked_dir=$(mktemp -d)
+	run "$PACKAGER" cook --project templates/game/project.yaml --set "assets.cooked.dir=$cooked_dir"
+	validated_run env GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 30
+	if ! env LOG_LEVEL=DEBUG GAMEENGINE_VSYNC=0 "$GAME" --profile cooked --set "assets.cooked.dir=$cooked_dir" --frames 5 2>&1 | grep -q 'checker.png: cooked,'; then
+		echo "FAILED: the game didn't load textures/checker.png's cooked file"
+		exit 1
+	fi
+	rm -rf "$cooked_dir"
+	# The packaged game (game_template made it): packs only, no sources, no fallback -- it exits
+	# 1 if game.logo isn't in them. Run from elsewhere, as a player would; then in place, through
+	# the project's release profile.
+	step "game template, packaged: dist/release/game, then --profile release (validation layer)"
+	validated_run env GAMEENGINE_VSYNC=0 sh -c 'cd / && "$0" --frames 30' "$PWD/templates/game/dist/release/game"
+	validated_run env GAMEENGINE_VSYNC=0 "$GAME" --profile release --frames 30
 	step "asset_stress: 200 models, 256px"
 	run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 2
 	step "asset_stress: 200 models, 256px, Threading::OwnThread"
@@ -114,6 +190,22 @@ gpu() {
 	step "asset_stress (ASan + UBSan)"
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2
 	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/asset_stress" --models 100 --texture 256 --levels 2 --threading own
+	# The apps: each opens its window, draws, and quits cleanly.
+	# Lists the folder, decodes the selected image, cooks it on a background job and shows the
+	# BC7 result, then quits 60 frames after the last job.
+	step "apps: cooker (list, select, cook, 60 frames), normal and ASan + UBSan"
+	cooked_dir=$(mktemp -d)
+	run .build/bin/apps/cooker --root templates/sandboxes --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run env ASAN_OPTIONS=detect_leaks=0 .build-asan/bin/apps/cooker --root templates/sandboxes --out "$cooked_dir" --select model_test/test_assets/smile.jpg --frames 60
+	run test -s "$cooked_dir/model_test/test_assets/smile.jpg@srgb.ktx2"
+	rm -rf "$cooked_dir"
+	# Cooked textures: the .ktx2 fixtures uploaded and sampled (every mip), under validation, on
+	# each upload path: decode workers, the frame thread, sokol's own allocation.
+	step "texture_test: .ktx2 fixtures, three upload paths (validation layer), and ASan + UBSan"
+	validated_run env GAMEENGINE_VSYNC=0 "$BIN/texture_test"
+	validated_run env GAMEENGINE_VSYNC=0 GAMEENGINE_WORKER_UPLOADS=0 "$BIN/texture_test"
+	validated_run env GAMEENGINE_VSYNC=0 GAMEENGINE_VMA=0 "$BIN/texture_test"
+	run env GAMEENGINE_VSYNC=0 ASAN_OPTIONS=detect_leaks=0 "$ASAN_BIN/texture_test"
 	# Evict and reload while drawing: catches GPU memory freed or reused while a frame still uses it.
 	step "asset_stress --churn (validation layer + sync validation)"
 	validated_run env GAMEENGINE_VSYNC=0 "$BIN/asset_stress" --models 200 --texture 256 --levels 1 --churn 300

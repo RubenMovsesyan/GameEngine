@@ -12,17 +12,17 @@ A ray tracer as a compute pass, exposed as another `graphics::Renderer` plugin
 ## The interop problem — SOLVED for Vulkan buffers (CPU never in the loop)
 
 Landed: a sokol fork (`external/sokol` @ `gameengine/vk-interop`) + a `gpu/` interop layer.
-`sandbox/cuda_points_test` runs a CUDA compute thread integrating a point cloud in place,
+`src/engine/sandbox/cuda_points_test` runs a CUDA compute thread integrating a point cloud in place,
 faster than vsync, while the render thread draws the *same* `VkBuffer` — no copy.
 
-- **`src/gpu/external_buffer.*`** — `sg_buffer` with exportable dedicated `VkDeviceMemory`
+- **`src/engine/gpu/external_buffer.*`** — `sg_buffer` with exportable dedicated `VkDeviceMemory`
   (fork's `sg_buffer_desc.vk_external_memory`), opaque FD via `vkGetMemoryFdKHR`.
-- **`src/gpu/cross_semaphore.*`** — exportable Vulkan timeline semaphore; queue-side
+- **`src/engine/gpu/cross_semaphore.*`** — exportable Vulkan timeline semaphore; queue-side
   wait/signal done as empty `vkQueueSubmit`s that bracket sokol's own frame submit (so the
   fork does **not** touch `_sg_vk_submit_frame_command_buffers`).
-- **`src/gpu/cuda_interop.*`** — CUDA Driver API: match device by UUID, primary context,
+- **`src/engine/gpu/cuda_interop.*`** — CUDA Driver API: match device by UUID, primary context,
   `cuImportExternalMemory` → mapped `CUdeviceptr`, `cuImportExternalSemaphore`.
-- **`src/gpu/shared_instance_buffer.*`** — orchestrator, three modes: `Semaphore` (one
+- **`src/engine/gpu/shared_instance_buffer.*`** — orchestrator, three modes: `Semaphore` (one
   buffer, strict alternation) and `DoubleBuffer` (compute unthrottled, ~1 frame latency,
   2× VRAM) are render-priority; `SimPriority` gives the compute thread a private buffer it
   never has to hand back — it publishes snapshots into a 3-buffer ring and the render

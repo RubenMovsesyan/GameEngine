@@ -1,0 +1,49 @@
+// config_test's schema: every part of the config IDL subset (tools/idl), compiled into C++ by
+// the sandboxes recipe and read back by config_test.cpp.
+module sample {
+  /// How a texture is compressed.
+  enum Format {
+    /// Block-compressed, 4x4 blocks of 16 bytes.
+    bc7,
+    bc5,
+    rgba8
+  };
+
+  /// One cook rule.
+  struct Rule {
+    /// A glob over asset names.
+    string match;
+    @default(bc7) Format format;
+  };
+
+  module nested {
+    /// A struct inside a nested module.
+    struct Window {
+      @default(1280) @range(min=64, max=16384) @unit("px") unsigned short width;
+      @default(720) @min(64) @max(16384) @unit("px") unsigned short height;
+      @default("GameEngine") string title;
+    };
+  };
+
+  /// The whole test document.
+  struct Settings {
+    /// Where load() looks.
+    @default("assets") string source;
+    @default(TRUE) boolean hot_reload;
+    @default(512) @range(min=0, max=65536) @unit("MiB") unsigned long memory_budget_mb;
+    @default(-3) long offset;
+    @default(0.5) @range(min=0.0, max=1.0) float quality;
+    @default(2.25) double scale;
+    @default(18446744073709551615) unsigned long long huge;
+    @default(-128) int8 tiny;
+    @default(200) octet byte;
+    @default(rgba8) Format fallback;
+    nested::Window window;
+    sequence<Rule> rules;
+    sequence<string> tags;
+    sequence<Format> formats;
+    @range(min=1, max=10) sequence<long> levels;
+    @optional string note;
+    @optional nested::Window second_window;
+  };
+};

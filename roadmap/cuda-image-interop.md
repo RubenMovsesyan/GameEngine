@@ -29,7 +29,7 @@ grows external-image support and the layout work below comes for free.
    buffer path does with `cur_access`, or the in-pass state check asserts.
 3. **Fork: `sg_vk_query_image_info(sg_image)`** → `VkImage`, `VkDeviceMemory`, allocation
    size. Fills `gpu::nativeHandle(sg_image)`, which is `nullopt` on Vulkan today.
-4. **Engine: `gpu::ExternalImage`** (`src/gpu/external_image.*`) — the image twin of
+4. **Engine: `gpu::ExternalImage`** (`src/engine/gpu/external_image.*`) — the image twin of
    `ExternalBuffer`: owns the `sg_image` + attachment/texture views, dups the memory FD
    (`vkGetMemoryFdKHR`). RGBA8 unorm only to start.
 5. **Engine: `CudaInterop::mapImage(const ExternalImage&)`** — `cuImportExternalMemory`

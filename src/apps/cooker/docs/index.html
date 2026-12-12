@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cooker — Documentation</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="index.html">Cook<span>er</span></a>
+  <span class="tag">app · src/apps/cooker</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>this page</h4>
+  <a href="#what">What it is for</a>
+  <a href="#cook">Cooking (--cook)</a>
+  <a href="#tests">cooker_test</a>
+  <a href="#window">The window</a>
+  <a href="#code">The code</a>
+  <a href="#deps">Dependencies</a>
+  <a href="#next">What comes next</a>
+</nav>
+
+<main>
+
+<h1>Cooker</h1>
+<p class="lede">
+  An application node built on the engine: it turns source assets into cooked ones. Textures
+  first &mdash; PNG/JPEG/TGA/BMP into GPU block-compressed KTX2 with pre-built mips, so the game
+  loads them with no decode and a quarter of the memory. <strong>Today:</strong> <code>--cook</code>
+  writes cooked files from the command line, and the window cooks the selected image (or all of them) and
+  shows it next to its source. The engine doesn't read cooked files yet.
+</p>
+
+<h2 id="what">What it is for</h2>
+
+<p>
+  A source image (a PNG) is lossless and small on disk, but the engine has to decode it, build
+  its mips and upload raw RGBA8 on every load. A cooked texture is the GPU's own format,
+  BC7/BC5/BC4, with every mip already built: loading it is a read and a copy. Block compression
+  is slow to encode well (tens of milliseconds to seconds per texture), so it happens here,
+  ahead of time, once per source file and setting. Sources stay the source of truth; cooked
+  files are build output.
+</p>
+
+<h2 id="cook">Cooking (<code>--cook</code>)</h2>
+
+<pre><code>./run cooker --cook [&lt;dir&gt;] [--project &lt;file&gt;] [--out &lt;dir&gt;] [--format BC7|BC5|BC4|RGBA8]
+             [--quality fast|normal|high] [--color srgb|linear] [--encoder bc7enc_rdo] [--threads N]</code></pre>
+
+<p>
+  Headless: <code>main()</code> sees <code>--cook</code> and never opens a window or touches the GPU. Every source
+  image under <code>&lt;dir&gt;</code> (<code>.png .jpg .jpeg .tga .bmp</code>, hidden directories skipped) is cooked,
+  one file per thread, to where the project's asset names put it
+  (<a href="../../../engine/docs/assets/asset_names.html">asset names</a>: <code>assets.cooked.dir</code> and
+  <code>assets.cooked.name</code>, the variant being the colour space). <code>&lt;dir&gt;</code> defaults to
+  <code>assets.source</code> and <code>--out</code> overrides <code>assets.cooked.dir</code>. With no project: the
+  default layout, <code>&lt;out&gt;/&lt;path relative to dir&gt;@&lt;srgb|linear&gt;.ktx2</code>, out being
+  <code>.cooked</code>. The colour space is in the name because one image can be wanted both ways. A bad file fails
+  alone, and so does a file whose cooked name another already has (a flat pattern); the exit code is 1 if any did.
+  It always re-cooks, with the one setting given. To cook a project as its <code>cook:</code> rules say, and only
+  what's out of date, use the <a href="../../packager/docs/index.html">packager</a>.
+</p>
+
+<p>The cooking itself is <a href="../../../libs/cook/docs/index.html">libs/cook</a>
+(<code>cook::cookDirectory</code>): what one file goes through, the file it writes, the encoders. This app is its
+window and command line.</p>
+
+<h2 id="tests">cooker_test</h2>
+<p>The checks of <a href="../../../libs/cook/docs/index.html">libs/cook</a>, kept with the app that grew it.</p>
+<p>
+  <code>./run cooker_test</code>, and in <code>./check</code> under the normal build, ASan + UBSan and ThreadSanitizer.
+  No window.
+</p>
+<ul>
+  <li><strong>Round trips:</strong> encode a test image (gradients, stripes, noise), decode it back with
+    <code>bc7decomp</code> / <code>rgbcx</code>, and require a PSNR floor. Measured: BC7 about 48&nbsp;dB at 256&sup2;
+    (40&nbsp;dB on the same pattern squeezed into 70&times;45), BC4/BC5 51&ndash;53&nbsp;dB. The floors sit a few dB
+    under that on purpose: a planted bug that read every row of a block from its first row still scored 37&nbsp;dB.</li>
+  <li><strong>Encoders:</strong> deterministic output; the quality setting changes the bytes; bad input is an error.</li>
+  <li><strong>KTX2 layout:</strong> every file read back field by field, independently of the writer &mdash; header,
+    DFD (model, transfer function, block shape), sorted metadata, levels smallest first, aligned, ending at the end of
+    the file, bytes equal to the encoder's. Six formats and sizes, plus single-level files; the writer rejects wrong
+    level sizes, too many levels, reserved or duplicate keys, unknown formats.</li>
+  <li><strong>Read by the engine:</strong> every format the engine loads (BC7 and RGBA8 in both colour spaces, BC5,
+    BC4), at 256&sup2; and 70&times;45, parsed with <code>assets::ktx2::parse</code> and decoded with the engine's
+    <code>.ktx2</code> decoder: the same levels, byte for byte, and the same metadata.</li>
+  <li><strong>The engine's fixtures</strong> (<code>--fixtures templates/sandboxes/asset_test/fixtures</code>, as
+    <code>./check</code> runs it): the checked-in <code>.ktx2</code> files the engine's tests load are exactly what
+    the cooker writes now. A writer change that alters them fails here until they are rewritten
+    (<code>--update-fixtures &lt;dir&gt;</code>).</li>
+  <li><strong>Files:</strong> <code>cookFile</code> on generated TGAs, a corrupt PNG and a missing file;
+    <code>cookDirectory</code> on 4 and on 1 thread gives the same files with the same bytes, skips hidden
+    directories, and fails the corrupt file alone. Cooked next to the sources
+    (<code>{dir}/{stem}.{variant}.ktx2</code>), the cooked files aren't picked up as sources; with a flat pattern
+    (<code>{stem}_{variant}.ktx2</code>) a second <code>b.tga</code> fails, naming the first.</li>
+</ul>
+
+<h2 id="window">The window</h2>
+
+<pre><code>+-------------+----------------------------------+------------+
+| Assets    <>| Preview  zoom [fit v]  res/a.png | Settings   |
+| [Folder...] |  +-------------+ +-------------+ |  format    |
+| [Rescan]    |  |   source    | |   cooked    | |  quality   |
+|  res/a.png  |  |             | |             | |  color     |
+|  res/b.png  |  +-------------+ +-------------+ |  output    |
+|   ...       |  880x480, 52 KB   BC7_SRGBA, ... | [Cook]     |
+|             |                   PSNR 47.8 dB   | [Cook all] |
++-------------+----------------------------------+------------+
+| Log                                                         |
++-------------------------------------------------------------+</code></pre>
+
+<table>
+  <tr><th>Panel</th><th>What it does</th></tr>
+  <tr><td>Assets (<code>gui::AssetBrowser</code>)</td><td>Every source image under the root, recursively, skipping
+    hidden directories; click to select, hover for the full path. Drag its right edge to widen it.
+    <em>Folder...</em> opens <code>gui::FolderPicker</code>, an ImGui dialog (sokol has no native one): type a path or
+    click through folders, then Open. <em>Rescan</em> lists the folder again.</td></tr>
+  <tr><td>Preview (<code>gui::PreviewPanel</code>)</td><td>The selected image as its source (left) and as last cooked
+    (right), at the same zoom: <em>fit</em>, or 1&times;&ndash;8&times; texels per screen pixel with nearest sampling
+    (so BC blocks show) and the two panes scrolled together. Under each: size, format, mips, bytes on disk; under the
+    cooked one also its PSNR against the source and how long the cook took. A cook made with other settings than the
+    current ones is marked &ldquo;settings changed&rdquo;. BC4 shows red only, BC5 red and green.</td></tr>
+  <tr><td>Settings (<code>gui::SettingsPanel</code>)</td><td>Format, quality, colour, encoder (one set for every cook),
+    the output folder (default <code>.cooked</code> in the working directory, like <code>--cook</code>).
+    <em>Cook</em> cooks the selection, writes its file and shows it; <em>Cook all</em> cooks every listed image,
+    with a progress bar and Cancel. An impossible combination (BC5 + sRGB) says why and disables both.</td></tr>
+  <tr><td>Log (<code>gui::LogPanel</code>)</td><td>Folder listings, each cook (output, size, PSNR, time), failures. Engine
+    <code>RLOG</code> lines still go to stdout only: rlog has no sink to hook.</td></tr>
+</table>
+
+<p>
+  The layout is recomputed from the window size every frame (<code>gui::computeLayout</code>); panels are ImGui
+  windows pinned to their rectangles, so nothing needs ImGui's docking branch. The browser is the one resizable
+  window: its size constraints pin the height, and its width is read back each frame.
+</p>
+
+<p>
+  <strong>Colours in the preview.</strong> Textures are uploaded under their UNORM twin (<code>SRGB8A8</code> as
+  <code>RGBA8</code>, <code>BC7_SRGBA</code> as <code>BC7_RGBA</code>): the swapchain isn't sRGB, so the stored bytes are
+  what should reach the screen. Sampled as sRGB they would come out dark.
+</p>
+
+<p>
+  <strong>Frame rate.</strong> The window uses the engine's frame pacing
+  (<code>Cooker::kPacing</code>, see <a href="../../../engine/docs/app/application.html#pacing">Application</a>):
+  60&nbsp;fps while the mouse or keyboard is used or a job runs, 20&nbsp;fps half a second after. It used to draw at
+  the display's refresh rate (~160&nbsp;Hz here) for nothing; idle, it now measures 1&ndash;6&nbsp;% GPU.
+</p>
+
+<pre><code>./run cooker [--root &lt;dir&gt;] [--out &lt;dir&gt;]   # browse &lt;dir&gt; (default .), cook into &lt;out&gt; (default .cooked)
+./run cooker --select &lt;file&gt;                 # once listed, select &lt;file&gt; (relative to the root) and cook it
+./run cooker --frames 60                     # quit 60 frames after the last job: ./check gpu's smoke test</code></pre>
+
+<h2 id="code">The code</h2>
+
+<p>
+  <code>cooker::Cooker</code> is an engine <code>app::AppState</code>, run by <code>app::Application&lt;Cooker&gt;</code>.
+  Anything slow runs on a <code>cooker::Job&lt;T&gt;</code> (<code>job.hpp</code>): a thread started with a lambda,
+  polled from the frame with <code>take()</code>, stopped and joined by its destructor. There are four, one of each at a
+  time:
+</p>
+<table>
+  <tr><th>job</th><th>runs</th><th>the frame thread then</th></tr>
+  <tr><td><code>m_scan</code></td><td><code>cook::listSourceImages</code> (stoppable: a new folder stops the old scan)</td><td>fills the browser</td></tr>
+  <tr><td><code>m_load</code></td><td>reads and decodes the selected image (<code>decodeImage</code>, with mips)</td><td>uploads it to the source pane</td></tr>
+  <tr><td><code>m_cook</code></td><td><code>cook::cookSource</code> + <code>writeKtx2</code>, decodes level 0 back (<code>cook::decodeLevel</code>) for the PSNR, lays the levels out for upload</td><td>uploads them to the cooked pane, logs</td></tr>
+  <tr><td><code>m_cook_all</code></td><td><code>cook::cookDirectory</code>, its progress callback writing two atomics</td><td>draws the progress bar; logs the summary</td></tr>
+</table>
+<p>
+  A selection or folder change while a load or scan runs is remembered and started when it finishes, so the window
+  never waits. Jobs never call <code>sg_*</code>; every upload is <code>Texture::tryCreate</code> on the frame thread.
+  While any job runs, the frame calls <code>context.keepAwake()</code> so progress draws at full rate.
+</p>
+<p>
+  <code>preview::PreviewRenderer</code> satisfies <code>graphics::Renderer</code>; it only clears to the background
+  colour behind the GUI. The images are ImGui images (<code>simgui_imtextureid_with_sampler</code>). The whole window
+  is ImGui through the engine's <code>app::DebugUI</code>, kept visible.
+</p>
+
+<h2 id="deps">Dependencies</h2>
+
+<pre><code>static constexpr std::array&lt;std::string_view, 3&gt; nodes = {"engine", "libs/cook", "libs/testing"}; // libs/testing: cooker_test only
+static constexpr std::array&lt;std::string_view, 4&gt; externals = {"sokol", "sokol/util", "imgui", "devtools"};</code></pre>
+
+<p>
+  The recipe calls the engine's <code>Exports::use(group)</code> (the engine's include view,
+  externals, defines and links), adds its own view (<code>&lt;apps/cooker/...&gt;</code>) and links the
+  engine's objects into <code>.build/bin/apps/cooker</code>. The engine never sees this node: see
+  the <a href="../../../../docs/index.html#rule">dependency rule</a>. Run-time pieces of cooking
+  (the KTX2 format definitions, already in <code>engine/assets/ktx2.hpp</code>, and the loader to come) go in the
+  engine; everything that only produces cooked files is in <code>libs/cook</code>, which this node declares
+  and links (<code>cook_lib::Cook</code>'s objects, compiled once): both <code>cooker</code> and
+  <code>cooker_test</code> link them.
+</p>
+
+<h2 id="next">What comes next</h2>
+
+<ul>
+  <li>Zstd supercompression (and bc7enc_rdo's RDO pass, which only pays off under it).</li>
+  <li>Images embedded in <code>.glb</code> files.</li>
+  <li>The window: a difference view; with <code>--project</code>, each texture's settings from the project's
+    <code>cook:</code> rules and its cooked/stale state in the browser (libs/cook's <code>planCook</code> has both).</li>
+  <li>More encoders (ISPC, Compressonator, NVTT) as rows in <code>libs/cook</code>'s table.</li>
+</ul>
+
+<footer>Source: <code>src/apps/cooker/</code></footer>
+</main>
+</div>
+</body>
+</html>

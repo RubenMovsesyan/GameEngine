@@ -1,0 +1,27 @@
+// The game's own sections of project.yaml. The engine's are in the engine's
+// src/engine/config/schema/engine.idl; a game needs no schema of its own, but can add any
+// section here. The build turns this into <idl/game.hpp>.
+module game {
+  /// A colour, each channel in [0, 1].
+  struct Color {
+    @range(min=0, max=1) float r;
+    @range(min=0, max=1) float g;
+    @range(min=0, max=1) float b;
+  };
+
+  /// game: what this template shows -- the screen fading through colours.
+  struct Game {
+    /// The colours to fade through, in order, looping; none: black.
+    sequence<Color> colors;
+    /// A texture the game loads at start, by asset name (relative to assets.source). Empty: none.
+    @default("textures/checker.png") string logo;
+    /// Time from one colour to the next.
+    @default(2.0) @range(min=0.1, max=600) @unit("s") float fade_seconds;
+  };
+
+  /// The game's top-level sections of project.yaml, one per field: the packager checks them
+  /// (packager check, ./build check-config) along with the engine's.
+  struct Sections {
+    Game game;
+  };
+};

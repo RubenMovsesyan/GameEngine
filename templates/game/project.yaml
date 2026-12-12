@@ -1,0 +1,45 @@
+# The game's project file: every setting, by section. Its path is baked into the game by the
+# build; --project <file> picks another, --profile <name> lays a profile over it, and
+# --set key.path=value sets one key last.
+#
+# The engine's sections are defined (keys, defaults, ranges) in the engine's
+# src/engine/config/schema/engine.idl; the game's own in schema/game.idl.
+
+assets:
+  source: assets            # load("textures/checker.png") reads assets/textures/checker.png
+  cooked:
+    dir: .cooked            # where the cooker writes, a tree mirroring assets/ ...
+    name: "{path}@{variant}.ktx2"   # ... as .cooked/textures/checker.png@srgb.ktx2
+    # Next to the sources instead: dir: assets, name: "{dir}/{stem}.{variant}.ktx2"
+
+cook:                       # how ./build cook cooks assets/ (engine.idl: engine::Cook)
+  textures:
+    defaults: { format: bc7, quality: normal, color: srgb }
+    rules:                  # every rule that matches a texture's name applies, later over earlier
+      - { match: "**/*_nor*", format: bc5, color: linear }
+
+package:                    # ./build package [profile] (default: release) lays the game out here
+  output: dist/{profile}
+  packs:                    # each asset into the first pack whose include matches
+    - { name: base, include: ["**"] }
+
+game:
+  logo: textures/checker.png  # an asset name: relative to assets.source
+  colors:
+    - { r: 0.05, g: 0.05, b: 0.10 }
+    - { r: 0.10, g: 0.30, b: 0.50 }
+    - { r: 0.40, g: 0.15, b: 0.30 }
+  fade_seconds: 2
+
+profiles:
+  fast:                     # ./run --profile fast
+    game: { fade_seconds: 0.25 }
+  cooked:                   # ./run --profile cooked: textures from .cooked/, where they're fresh
+    assets: { mode: cooked }  # (cook first: ./build cook)
+  release:                  # what ./build package builds; ./run --profile release reads its packs
+    assets:
+      mode: packed
+      packs: dist/release/packs
+      hot_reload: false
+      cooked: { dir: .cooked/release }   # its own: high quality shouldn't fight ./build cook's
+    cook: { textures: { defaults: { quality: high } } }

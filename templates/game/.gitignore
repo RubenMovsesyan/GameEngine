@@ -1,0 +1,6 @@
+# Build output (a game's own repo keeps this file; the engine's repo ignores the same paths).
+/build
+/.build*/
+/compile_commands.json
+/.cooked/
+/dist/

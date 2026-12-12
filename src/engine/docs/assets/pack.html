@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pack files — GameEngine</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="../index.html">Game<span>Engine</span></a>
+  <span class="tag">C++23 · Vulkan · sokol · Linux</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>graphics</h4>
+  <a href="../graphics/renderer.html">Renderer (concept)</a>
+  <a href="../graphics/presenter.html">Presenter</a>
+  <a href="../graphics/recorder.html">Recorder</a>
+
+  <h4>graphics · primitives/scene</h4>
+  <a href="../graphics/camera.html">Camera</a>
+  <a href="../graphics/frustum.html">Frustum</a>
+  <a href="../graphics/light.html">Light</a>
+  <a href="../graphics/material.html">Material</a>
+  <a href="../graphics/mesh.html">Mesh</a>
+  <a href="../graphics/point_renderer.html">Point (PointInstance)</a>
+  <a href="../graphics/skybox.html">Skybox</a>
+  <a href="../graphics/texture.html">Texture</a>
+
+  <h4>graphics · primitives/pass</h4>
+  <a href="../graphics/debug_draw.html">DebugDraw</a>
+  <a href="../graphics/fullscreen_pass.html">FullscreenPass</a>
+  <a href="../graphics/light_manager.html">LightManager</a>
+  <a href="../graphics/post.html">post (Tonemap/Fxaa)</a>
+  <a href="../graphics/render_target.html">RenderTarget</a>
+
+  <h4>graphics · renderers</h4>
+  <a href="../graphics/renderer.html#deferred">DeferredRenderer</a>
+  <a href="../graphics/clear_renderer.html">ClearRenderer</a>
+  <a href="../graphics/point_renderer.html">PointRenderer</a>
+
+  <h4>gpu</h4>
+  <a href="../gpu/interop.html">CUDA interop</a>
+  <a href="../gpu/buffer_readback.html">BufferReadback</a>
+  <a href="../gpu/resource_allocator.html">ResourceAllocator</a>
+
+  <h4>scene</h4>
+  <a href="../scene/model.html">Model</a>
+  <a href="../scene/draw.html">submitModel / resolve</a>
+
+  <h4>assets</h4>
+  <a href="../assets/asset_library.html">AssetLibrary</a>
+  <a href="../assets/asset_names.html">Asset names</a>
+  <a href="../assets/job_pool.html">JobPool</a>
+  <a href="../assets/defaults.html">registerDefaultLoaders</a>
+  <a href="../assets/gltf.html">glTF loader</a>
+  <a href="../assets/image.html">image loader</a>
+  <a href="../assets/ktx2.html">KTX2 format</a>
+  <a class="here" href="../assets/pack.html">Pack files</a>
+
+  <h4>app</h4>
+  <a href="../app/application.html">Application</a>
+  <a href="../app/cli_parser.html">CliParser</a>
+  <a href="../app/debug_ui.html">DebugUI</a>
+  <a href="../app/input_state.html">InputState</a>
+  <a href="../app/worker.html">Worker</a>
+
+  <h4>utils</h4>
+  <a href="../utils/display.html">Display</a>
+  <a href="../utils/video_encoder.html">VideoEncoder</a>
+  <a href="../utils/frame_hooks.html">FrameHooks</a>
+</nav>
+
+<main>
+
+<h1><code>assets::pack</code> &mdash; pack files</h1>
+<p class="lede">Many assets in one file, each found by name through an index: what a packaged game reads in
+<code>assets.mode: packed</code>. The packager writes them (<code>packager package</code>, with libs/cook's
+<code>writePack</code>); the engine reads them (<code>assets/pack.hpp</code>). One definition of the layout,
+shared by both.</p>
+
+<h2 id="layout">The file</h2>
+<pre><code>0    magic "GEPACK" 0x00 0x00
+8    u32 version (kVersion, 1)
+12   u32 entry count
+16   u64 index offset
+24   u64 index size
+32   the entries' bytes, each at a multiple of 16 (kAlignment), in index order
+     the index: per entry, sorted by name, no two equal:
+       u64 offset, u64 size, u32 name length, the name (UTF-8, no NUL, '/' between directories)</code></pre>
+<p>Little-endian. No compression yet: a cooked texture goes in as its <code>.ktx2</code> file, which the image
+decoder takes as it is. The index is at the end so the writer can stream each file in and never hold the pack in
+memory.</p>
+
+<h2 id="names">Entry names</h2>
+<ul>
+  <li>A file that isn't a source image is under its <a href="asset_names.html">asset name</a>, relative to
+    <code>assets.source</code>: <code>models/bust.gltf</code>, <code>models/bust.bin</code>.</li>
+  <li>A source image is under its <strong>cooked</strong> file's name, relative to <code>assets.cooked.dir</code>,
+    one per colour space it was cooked in: <code>textures/wood.png@srgb.ktx2</code> (the default pattern). The
+    source itself isn't packed.</li>
+</ul>
+<p>So the game's names are the same in every mode: <code>load&lt;Texture&gt;("textures/wood.png")</code> reads the
+source, the cooked file, or the pack entry, as <code>assets.mode</code> says.</p>
+
+<h2 id="reading">Reading</h2>
+<pre><code>class Pack {      // one open file: its index in memory, entries read when asked (pread: any thread)
+    static std::expected&lt;Pack, std::string&gt; open(const std::filesystem::path&amp; file);
+    std::span&lt;const Entry&gt; entries() const;
+    const Entry* find(std::string_view name) const;          // binary search
+    std::expected&lt;std::vector&lt;u8&gt;, std::string&gt; read(const Entry&amp; entry) const;
+};
+class PackSet {   // every *.pack in a directory
+    static std::expected&lt;PackSet, std::string&gt; openDirectory(const std::filesystem::path&amp; dir);
+    std::expected&lt;std::vector&lt;u8&gt;, std::string&gt; read(std::string_view name) const;
+    const std::vector&lt;std::string&gt;&amp; duplicates() const;      // a name in two packs: the first by file name wins
+};</code></pre>
+<p><code>open</code> checks the magic and version, that the index is in the file and well formed, that the names are
+sorted, unique and non-empty, and that every entry lies between the header and the index, aligned. It never reads
+outside the file. <code>cooker_test</code> cuts a pack at every length and breaks each header field.</p>
+
+<h2 id="packed">Packed mode</h2>
+<pre><code>assets:
+  mode: packed
+  packs: packs            # the directory of *.pack files, from the project file's directory</code></pre>
+<ul>
+  <li><code>assets::libraryConfig(project)</code> opens the directory into <code>LibraryConfig::packs</code>; a
+    directory that isn't there, or a broken pack, is a project error (<code>assets.packs</code>), and every load
+    then fails saying why.</li>
+  <li>The library hands each decode a <code>DecodeContext</code> whose <code>packed()</code> is set
+    (<code>assets::PackedFiles</code>): <code>readFile(path)</code> reads the entry named by the path's asset name;
+    the image decoder reads the cooked entry for the colour space asked for; the glTF loader gives cgltf a file
+    reader, so a <code>.gltf</code>'s external <code>.bin</code> comes from the packs too. Nothing reads the disk,
+    and nothing is watched: hot reload has nothing to do.</li>
+  <li><strong>No fallback.</strong> A name the packs lack fails with
+    <code>`textures/wood.png@linear.ktx2` is in none of the packs in .../packs</code>. A packaging mistake &mdash;
+    a texture cooked only as colour but used as data &mdash; shows up at once instead of hiding behind a source.</li>
+  <li>A name outside <code>assets.source</code> (an absolute path) fails: packed mode reads names only.</li>
+</ul>
+<p>The packager writes the packaged game's project file with <code>mode: packed</code> and
+<code>packs: packs</code>, so the game reads <code>packs/</code> next to itself; a development project's
+<code>release</code> profile points <code>assets.packs</code> at <code>dist/release/packs</code>, so
+<code>./run --profile release</code> tests the packs in place.</p>
+
+<h2 id="later">Later</h2>
+<ul>
+  <li>Zstd per entry, and mip streaming: a KTX2's levels are stored smallest first, so the small mips are one short
+    read from an entry's front.</li>
+  <li>Reading entries straight into GPU upload memory, without the intermediate vector.</li>
+</ul>
+
+<footer>Source: <code>src/engine/assets/pack.hpp</code>, <code>src/engine/assets/pack.cpp</code>, packed mode in <code>src/engine/assets/asset_library.cpp</code> (<code>PackedFiles</code>), <code>loaders/image.cpp</code>, <code>loaders/gltf.cpp</code></footer>
+</main>
+</div>
+</body>
+</html>

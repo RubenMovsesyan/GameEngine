@@ -1,0 +1,170 @@
+// The engine's sections of a project file (config::Project). Compiled into C++ by the engine's
+// build (tools/idl/gen_cpp.py -> <idl/engine.hpp>); every program using the engine gets these
+// types. A key added here is documented here: the /// lines are its description, in the
+// generated tables too. See src/engine/docs/config/project.html.
+module engine {
+  /// Which file a name loads (assets::AssetMode).
+  enum AssetMode {
+    /// The source file, always.
+    source,
+    /// The cooked file (assets.cooked) when there is one, the GPU can sample its format and it
+    /// is fresh -- its source unchanged since the cook, or no source at all (a shipped game);
+    /// otherwise the source. Textures only, so far.
+    cooked,
+    /// The pack files in assets.packs, only: every name is an entry there (a texture's as its
+    /// cooked file). No sources, no fallback: a name the packs lack fails. A packaged game.
+    packed
+  };
+
+  /// Where the AssetLibrary's bookkeeping runs (decodes collected, evictions chosen, files
+  /// checked); GPU uploads and frees stay on the frame thread either way.
+  enum AssetThreading {
+    /// All of it inside update(): for games with few assets.
+    frame_thread,
+    /// A library thread of its own: for games that stream many assets.
+    own_thread
+  };
+
+  /// assets.cooked: where files cooked from a source go, and what each is called
+  /// (assets::AssetNames). The cooker writes them there; the engine reads them from there.
+  struct CookedFiles {
+    /// The directory cooked files go in, from the project file's directory. The source directory
+    /// itself (the same as assets.source) puts them next to their sources.
+    @default(".cooked") string dir;
+    /// Each cooked file's path inside dir, from its source's name. For "textures/wood.png"
+    /// cooked as srgb: {path} textures/wood.png, {dir} textures, {file} wood.png, {stem} wood,
+    /// {ext} png, {variant} srgb. Must contain {variant}. A mirrored tree:
+    /// "{path}@{variant}.ktx2"; next to the source: "{dir}/{stem}.{variant}.ktx2"; flat:
+    /// "{stem}_{variant}.ktx2" (two sources with one stem would then collide).
+    @default("{path}@{variant}.ktx2") string name;
+  };
+
+  /// assets: asset names, and the AssetLibrary (assets::libraryConfig() turns this into an
+  /// assets::LibraryConfig).
+  struct Assets {
+    /// What an asset's name is relative to, from the project file's directory: load("textures/wood.png")
+    /// reads <source>/textures/wood.png. An absolute path still loads as it is.
+    @default("assets") string source;
+    /// Cooked files: where they go and what they are called.
+    CookedFiles cooked;
+    /// Which file a name loads: its source, its cooked file, or a pack's entry. Fixed once the
+    /// library is built.
+    @default(source) AssetMode mode;
+    /// The directory of pack files (*.pack) read in packed mode, from the project file's directory.
+    /// The packager writes them to <package.output>/packs.
+    @default("packs") string packs;
+    /// Fixed once the library is built, as is worker_threads.
+    @default(frame_thread) AssetThreading threading;
+    /// Decode workers; 0 picks from the core count.
+    @default(0) @range(min=0, max=256) unsigned long worker_threads;
+    /// Time allowed for uploads per update(); unset picks 0.5 ms or 2 ms by upload path.
+    @optional @range(min=0, max=1000) @unit("ms") float upload_ms;
+    /// Bytes allowed for uploads per update().
+    @default(32) @range(min=1, max=4096) @unit("MiB") unsigned long upload_mb;
+    /// Unreferenced assets stay cached until resident memory exceeds this; 0 evicts at once.
+    @default(512) @range(min=0, max=1048576) @unit("MiB") unsigned long memory_budget_mb;
+    /// Bytes freed per update() at most when evicting.
+    @default(64) @range(min=1, max=65536) @unit("MiB") unsigned long evict_mb;
+    /// Assets freed per update() at most when evicting.
+    @default(64) @range(min=1, max=1000000) unsigned long evict_assets;
+    /// Decode workers pause while this much decoded data waits to upload.
+    @default(256) @range(min=1, max=65536) @unit("MiB") unsigned long decoded_budget_mb;
+    /// Reload an asset when its file changes on disk.
+    @default(FALSE) boolean hot_reload;
+    /// Time between hot-reload file checks.
+    @default(0.5) @range(min=0.01, max=60) @unit("s") float hot_reload_interval;
+  };
+
+  // --- cook: how the packager (and the cooker, given --project) cooks sources ---------------
+
+  /// The GPU format a texture is cooked to.
+  enum TextureFormat {
+    /// Colour, with or without alpha; 1 byte a pixel.
+    bc7,
+    /// Two channels (red, green): normal maps; 1 byte a pixel. Data only: color must be linear.
+    bc5,
+    /// One channel (red): roughness, occlusion, masks; half a byte a pixel. Data only.
+    bc4,
+    /// Uncompressed: UI, pixel art, anything block compression would visibly hurt; 4 bytes a pixel.
+    rgba8
+  };
+
+  /// How hard the encoder tries: slower is better.
+  enum CookQuality {
+    /// Quick, for iterating.
+    fast,
+    normal,
+    /// The slowest and best: for shipping.
+    high
+  };
+
+  /// Which colour space a texture is cooked in: what it will be loaded as (the engine asks for
+  /// a texture as "srgb" colour or "linear" data, and loads the cooked file that matches).
+  enum CookColor {
+    /// Colour: base colour, UI.
+    srgb,
+    /// Data: normals, roughness, metalness, masks.
+    linear,
+    /// Both files, for an image used both ways.
+    both
+  };
+
+  /// How a texture is cooked.
+  struct TextureCook {
+    @default(bc7) TextureFormat format;
+    @default(normal) CookQuality quality;
+    @default(srgb) CookColor color;
+  };
+
+  /// One rule: the textures whose name matches get its settings, over the defaults and any
+  /// earlier rule. A setting the rule leaves out stays as it was.
+  struct TextureRule {
+    /// A glob over the asset name ("textures/wood_nor.png"): * is any run of characters but /,
+    /// ** any run including /, ? one character.
+    string match;
+    @optional TextureFormat format;
+    @optional CookQuality quality;
+    @optional CookColor color;
+  };
+
+  /// cook.textures: every source image under assets.source (PNG, JPEG, TGA, BMP).
+  struct TextureCooking {
+    /// Settings for every texture no rule changes.
+    TextureCook defaults;
+    /// Applied in order; for each texture, every matching rule, the later over the earlier.
+    sequence<TextureRule> rules;
+  };
+
+  /// cook: what the packager cooks, and how.
+  struct Cook {
+    TextureCooking textures;
+    /// Files cooked at once; 0 picks one per core.
+    @default(0) @range(min=0, max=256) unsigned long threads;
+  };
+
+  // --- package: what `packager package` lays out ---------------------------------------------
+
+  /// One pack file, <name>.pack: the assets whose name matches an include and no exclude, and
+  /// that no earlier pack took.
+  struct Pack {
+    string name;
+    /// Globs over asset names, as in cook rules ("**" is everything).
+    sequence<string> include;
+    sequence<string> exclude;
+  };
+
+  /// package: the packaged game, laid out in one directory.
+  struct Package {
+    /// The directory, from the project file's directory; {profile} is the profile's name.
+    @default("dist/{profile}") string output;
+    /// The pack files, in order; none: one pack, base, of everything.
+    sequence<Pack> packs;
+  };
+
+  /// The engine's top-level sections of the project file, one per field (config::sections()).
+  struct Sections {
+    Assets assets;
+    Cook cook;
+    Package package;
+  };
+};

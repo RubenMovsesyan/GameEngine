@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>libs/testing — Documentation</title>
+<link rel="stylesheet" href="../../../../docs/style.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <a class="brand" href="index.html">test<span>ing</span></a>
+  <span class="tag">lib · src/libs/testing</span>
+  <a href="../../../../docs/index.html">&larr; All docs</a>
+
+  <h4>this page</h4>
+  <a href="#generated">generated_assets.hpp</a>
+  <a href="#using">Using it</a>
+</nav>
+
+<main>
+
+<h1>libs/testing</h1>
+<p class="lede">
+  Test scaffolding shared by more than one node or project: generated assets, so tests need no
+  files checked into the repo. Header only, uses no node; never used by the engine or a game.
+</p>
+
+<h2 id="generated">generated_assets.hpp</h2>
+<table>
+  <tr><th>Function</th><th>Writes</th><th>Used by</th></tr>
+  <tr><td><code>testing::writeTga(path, size, seed)</code></td><td>An uncompressed 32-bit TGA
+    of size &times; size: 16-texel blocks, colours from <code>seed</code>.</td>
+    <td>asset_stress, render_test, cooker_test</td></tr>
+  <tr><td><code>testing::writeModel(dir, id)</code></td><td>A glTF model, a wavy sheet unique per
+    id: a <code>kGrid</code> &times; <code>kGrid</code> quad mesh whose material names
+    <code>t&lt;id&gt;.tga</code>.</td><td>asset_stress, render_test</td></tr>
+</table>
+<p>Both are deterministic: the same arguments always write the same bytes. render_test's golden
+image is drawn from them, so changing a generator means <code>./run render_test --update</code>.</p>
+
+<h2 id="using">Using it</h2>
+<p>Declare <code>"libs/testing"</code> in the recipe's <code>nodes</code>, add the include view with
+<code>gameengine::nodeIncludeView(component, "libs/testing")</code>, then
+<code>#include &lt;libs/testing/generated_assets.hpp&gt;</code>. Nothing to link.</p>
+
+<footer>Source: <code>src/libs/testing/</code></footer>
+</main>
+</div>
+</body>
+</html>
